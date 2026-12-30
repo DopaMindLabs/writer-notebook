@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#fbfaf6" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Notebook" />
+    <title>Writer Notebook</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/ink.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <main id="page" aria-label="Notebook">
+      <canvas id="paper" aria-hidden="true"></canvas>
+      <canvas
+        id="ink"
+        aria-label="Writing surface. Write with a pen or finger. Use two fingers to move and zoom."
+      ></canvas>
+      <div id="rubber" hidden></div>
+    </main>
+    <nav id="dock" aria-label="Writing tools">
+      <button id="fold" title="Hide tools" aria-label="Hide tools">
+        <i data-lucide="panel-left-close"></i>
+      </button>
+      <div id="tools">
+        <span class="rule"></span>
+        <button data-tool="pen" title="Pen · P" aria-label="Pen" aria-pressed="true">
+          <i data-lucide="pen-tool"></i>
+        </button>
+        <button data-tool="pencil" title="Pencil · B" aria-label="Pencil">
+          <i data-lucide="pencil"></i>
+        </button>
+        <button data-tool="marker" title="Highlighter · H" aria-label="Highlighter">
+          <i data-lucide="highlighter"></i>
+        </button>
+        <button data-tool="eraser" title="Stroke eraser · E" aria-label="Stroke eraser">
+          <i data-lucide="eraser"></i>
+        </button>
+        <button
+          id="swatch"
+          aria-label="Ink colour and thickness"
+          aria-controls="palette"
+          title="Ink colour and thickness"
+        >
+          <span></span>
+        </button>
+        <span class="rule"></span>
+        <button data-tool="hand" title="Move · Space" aria-label="Move">
+          <i data-lucide="hand"></i>
+        </button>
+        <button id="undo" aria-label="Undo" title="Undo" disabled>
+          <i data-lucide="undo-2"></i>
+        </button>
+        <button id="redo" aria-label="Redo" title="Redo" disabled>
+          <i data-lucide="redo-2"></i>
+        </button>
+        <span class="rule"></span>
+        <button
+          id="more"
+          title="Notebook settings"
+          aria-label="Notebook settings"
+          aria-controls="menu"
+        >
+          <i data-lucide="ellipsis"></i>
+        </button>
+      </div>
+    </nav>
+    <section id="palette" class="panel" aria-label="Ink" hidden>
+      <header>
+        <h2 id="toolName">Pen</h2>
+        <button class="close" aria-label="Close"><i data-lucide="x"></i></button>
+      </header>
+      <div id="colours"></div>
+      <label for="width">Thickness <output id="width-value"></output></label>
+      <input id="width" type="range" min="0.5" max="10" step=".25" />
+      <div id="preview"><span></span></div>
+      <label for="pressure"
+        >Pen pressure <input type="checkbox" id="pressure" role="switch" checked
+      /></label>
+    </section>
+    <section id="menu" class="panel" aria-label="Notebook settings" hidden>
+      <header>
+        <h2>Notebook</h2>
+        <button class="close" aria-label="Close"><i data-lucide="x"></i></button>
+      </header>
+      <div id="paper-options">
+        <button data-paper="plain"><span></span>Blank</button>
+        <button data-paper="lined"><span></span>Lines</button>
+        <button data-paper="dots"><span></span>Dots</button>
+      </div>
+      <label for="pen-only"
+        >Stylus only <input type="checkbox" id="pen-only" role="switch"
+      /></label>
+      <div id="zoom-row">
+        <button id="out" aria-label="Zoom out"><i data-lucide="minus"></i></button
+        ><button id="zoom" title="Actual size">100%</button
+        ><button id="in" aria-label="Zoom in"><i data-lucide="plus"></i></button
+        ><button id="fit" aria-label="Fit all writing" title="Fit all writing">
+          <i data-lucide="scan"></i>
+        </button>
+      </div>
+      <button id="export" class="row"><i data-lucide="download"></i>Export as PNG</button>
+      <button id="clear" class="row"><i data-lucide="trash-2"></i>Clear page</button>
+      <p id="status">Saved on this device</p>
+    </section>
+    <div id="message" role="status" hidden></div>
+    <noscript>Enable JavaScript to write in this notebook.</noscript>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

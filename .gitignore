@@ -12,3 +12,5 @@ playwright-report/
 .DS_Store
 src-tauri/target/
 src-tauri/gen/
+src-tauri/icons/Square*
+src-tauri/icons/StoreLogo.png

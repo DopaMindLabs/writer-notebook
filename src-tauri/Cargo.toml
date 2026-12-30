@@ -1,0 +1,17 @@
+[package]
+name = "writer-notebook"
+version = "0.1.0"
+description = "A local, pen-first notebook"
+repository = "https://github.com/DopaMindLabs/writer-notebook"
+edition = "2024"
+rust-version = "1.92"
+
+[lib]
+name = "writer_notebook_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = "2.8.1"
+
+[dependencies]
+tauri = "2.13.1"

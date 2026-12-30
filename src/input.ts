@@ -45,7 +45,7 @@ type Gesture = {
   colour: string
   width: number
 }
-function pos(e: PointerEvent | WheelEvent) {
+function pos(e: PointerEvent | WheelEvent | Touch) {
   return { x: e.clientX, y: e.clientY }
 }
 
@@ -56,6 +56,7 @@ export function attachInput(opts: Options) {
   const fingers = new Map<number, Point>()
   let active: Gesture | undefined
   let navigation: { anchor: Point; span: number; zoom: number } | undefined
+  let touchNavigation = false
   let ignoreTouchUntil = 0
   let space = false
   let sawStylus = false
@@ -76,6 +77,18 @@ export function attachInput(opts: Options) {
     }
     const { centre, span } = measure()
     navigation = { anchor: world(camera, centre), span, zoom: camera.zoom }
+  }
+  function panMove() {
+    if (!navigation) return
+    const { centre, span } = measure()
+    const factor = navigation.span ? span / navigation.span : 1
+    zoomAt(camera, navigation.anchor, centre, navigation.zoom * factor)
+    opts.refresh(true)
+  }
+  function resetNavigation() {
+    fingers.clear()
+    navigation = undefined
+    touchNavigation = false
   }
   function erase(p: Point) {
     const r = 12 / camera.zoom
@@ -138,31 +151,64 @@ export function attachInput(opts: Options) {
     }
     opts.refresh(true)
   }
+  // Use the full touch list for a pinch, even if Safari cancels a pointer.
+  // Touch identifiers and pointer IDs are separate. Only one stream owns the
+  // camera until the last finger lifts, so a move can never zoom twice.
+  function handleTouches(e: TouchEvent) {
+    if (active && active.kind !== 'touch') return
+    if (!touchNavigation && e.targetTouches.length < 2) return
+    const contacts = Array.from(e.targetTouches).filter(
+      (t) => !('touchType' in t) || t.touchType !== 'stylus',
+    )
+    if (!touchNavigation) {
+      if (contacts.length < 2) return
+      opts.hidePanels()
+      finishGesture(true)
+      fingers.clear()
+      touchNavigation = true
+    }
+    if (e.cancelable) e.preventDefault()
+    if (!contacts.length) {
+      resetNavigation()
+      opts.remember()
+      return
+    }
+    const changed =
+      fingers.size !== contacts.length || contacts.some((t) => !fingers.has(t.identifier))
+    if (changed) fingers.clear()
+    for (const t of contacts) fingers.set(t.identifier, pos(t))
+    if (changed) panStart()
+    else panMove()
+  }
+  for (const name of ['touchstart', 'touchmove', 'touchend', 'touchcancel'] as const)
+    canvas.addEventListener(name, handleTouches, { passive: false })
+
   canvas.addEventListener('pointerdown', (e) => {
     e.preventDefault()
-    if (opts.hidePanels() && e.pointerType !== 'pen') return
     const pen = e.pointerType === 'pen',
       touch = e.pointerType === 'touch'
-    if (
-      touch &&
-      (active?.kind === 'pen' ||
-        performance.now() < ignoreTouchUntil ||
-        Math.max(e.width, e.height) > 55)
-    )
-      return
+    if (touchNavigation && !pen) return
+    const dismissed = opts.hidePanels()
+    if (dismissed && !pen && !touch) return
     if (!pen && !touch && e.button !== 0 && e.button !== 1) return
     if (pen) {
       if (active?.kind === 'touch') finishGesture(true)
-      fingers.clear()
-      navigation = undefined
+      resetNavigation()
       if (!sawStylus) {
         sawStylus = true
         opts.onStylus()
       }
     }
     if (active && !(touch && active.kind === 'touch')) return
-    if (e.isTrusted) canvas.setPointerCapture(e.pointerId)
-    if (touch) fingers.set(e.pointerId, pos(e))
+    if (touch) {
+      // Suppress accidental single touches without losing the first half of a pinch.
+      fingers.set(e.pointerId, pos(e))
+      if (
+        fingers.size === 1 &&
+        (dismissed || performance.now() < ignoreTouchUntil || Math.max(e.width, e.height) > 55)
+      )
+        return
+    } else if (e.isTrusted) canvas.setPointerCapture(e.pointerId)
     if (
       space ||
       e.button === 1 ||
@@ -181,6 +227,7 @@ export function attachInput(opts: Options) {
     opts.refresh(tool === 'eraser')
   })
   canvas.addEventListener('pointermove', (e) => {
+    if (touchNavigation) return
     if (fingers.has(e.pointerId)) fingers.set(e.pointerId, pos(e))
     if (active?.id === e.pointerId) {
       const events = e.getCoalescedEvents?.() ?? []
@@ -189,14 +236,10 @@ export function attachInput(opts: Options) {
       opts.refresh(active.tool === 'eraser')
       return
     }
-    if (!navigation || !fingers.has(e.pointerId)) return
-    fingers.set(e.pointerId, pos(e))
-    const { centre, span } = measure()
-    const factor = navigation.span ? span / navigation.span : 1
-    zoomAt(camera, navigation.anchor, centre, navigation.zoom * factor)
-    opts.refresh(true)
+    if (fingers.has(e.pointerId)) panMove()
   })
   function end(e: PointerEvent) {
+    if (touchNavigation) return
     if (e.pointerId === active?.id) {
       if (e.type === 'pointerup') sample(e)
       finishGesture(e.type === 'pointercancel' && e.pointerType !== 'pen')
@@ -247,8 +290,7 @@ export function attachInput(opts: Options) {
   })
   function suspend() {
     finishGesture()
-    fingers.clear()
-    navigation = undefined
+    resetNavigation()
     releaseSpace()
     opts.remember()
   }

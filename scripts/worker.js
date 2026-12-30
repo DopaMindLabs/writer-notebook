@@ -1,6 +1,9 @@
 // VERSION and FILES are injected by scripts/offline.mjs.
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(VERSION).then((cache) => cache.addAll(FILES)))
+  // Keep the open sheet intact and serve the update on the next launch or reload.
+  event.waitUntil(
+    caches.open(VERSION).then((cache) => cache.addAll(FILES)).then(() => self.skipWaiting()),
+  )
 })
 self.addEventListener('activate', (event) => {
   event.waitUntil(

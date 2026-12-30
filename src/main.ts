@@ -137,6 +137,8 @@ try {
 }
 
 const sheet = new Sheet(el<HTMLCanvasElement>('paper'), canvas, book)
+const zoomHint = el('zoom-hint')
+let zoomTimer = 0
 let frame = 0,
   dirty = false
 function refresh(redraw = true) {
@@ -147,7 +149,16 @@ function refresh(redraw = true) {
     if (dirty) sheet.draw(camera, settings.style, input.omitted)
     dirty = false
     sheet.preview(camera, input.ink)
-    button('zoom').textContent = Math.round(camera.zoom * 100) + '%'
+    const percent = Math.round(camera.zoom * 100) + '%'
+    if (button('zoom').textContent !== percent) {
+      button('zoom').textContent = percent
+      if (menu.hidden && el('message').hidden) {
+        zoomHint.textContent = percent
+        zoomHint.hidden = false
+        clearTimeout(zoomTimer)
+        zoomTimer = window.setTimeout(() => (zoomHint.hidden = true), 750)
+      }
+    }
   })
 }
 function updateButtons() {

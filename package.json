@@ -14,6 +14,7 @@
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
     "test:browser": "playwright test",
     "bench:size": "node scripts/measure.mjs",
+    "bench:ink": "node scripts/handwriting.mjs",
     "build:web": "npm run build && npm run bench:size",
     "bench:index": "node --experimental-strip-types scripts/stress.mjs"
   },

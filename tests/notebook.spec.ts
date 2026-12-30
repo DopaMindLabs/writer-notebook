@@ -3,6 +3,7 @@ import { test, expect, type Page } from '@playwright/test'
 async function inkAt(page: Page, x = 512, y = 240) {
   return page.evaluate(
     ([x, y]) => {
+      if (!document.body.dataset.ready) return false
       const canvas = document.querySelector<HTMLCanvasElement>('#paper')!
       return canvas.getContext('2d')!.getImageData(x, y, 1, 1).data[0] < 150
     },
@@ -218,4 +219,105 @@ test('warm offline launch keeps handwriting and never loads benchmark files', as
       performance.getEntriesByType('resource').some((r) => r.name.includes('benchmark')),
     ),
   ).toBe(false)
+})
+
+test('successive pen strokes appear immediately and predicted ink never persists', async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const frame = () => new Promise(requestAnimationFrame)
+    await frame()
+    await frame()
+    const canvas = document.querySelector<HTMLCanvasElement>('#ink')!
+    const live = canvas.getContext('2d')!
+    const paper = document.querySelector<HTMLCanvasElement>('#paper')!.getContext('2d')!
+    let repaints = 0
+    const original = paper.fillRect.bind(paper)
+    paper.fillRect = (x, y, w, h) => {
+      if (w === paper.canvas.width && h === paper.canvas.height) repaints++
+      original(x, y, w, h)
+    }
+    const pen = (type: string, x: number, y: number) =>
+      new PointerEvent('pointer' + type, {
+        pointerType: 'pen',
+        pointerId: 11,
+        clientX: x,
+        clientY: y,
+        pressure: 0.5,
+      })
+    const isLive = (x: number) => live.getImageData(x, 240, 1, 1).data[3] > 100
+    const isWritten = (x: number, y: number) => paper.getImageData(x, y, 1, 1).data[0] < 150
+    canvas.dispatchEvent(pen('down', 225, 240))
+    const move = pen('move', 280, 240)
+    const prediction = pen('move', 310, 240)
+    Object.defineProperty(move, 'getPredictedEvents', { value: () => [prediction] })
+    canvas.dispatchEvent(move)
+    const during = [isLive(250), isLive(283), isLive(295)]
+    canvas.dispatchEvent(pen('up', 280, 240))
+    canvas.dispatchEvent(pen('down', 245, 270))
+    canvas.dispatchEvent(pen('up', 320, 270))
+    const after = [isWritten(250, 240), isWritten(283, 240), isLive(283), isWritten(297, 270)]
+    await frame()
+    return { during, after, repaints }
+  })
+  expect(result).toEqual({
+    during: [true, true, false],
+    after: [true, false, false, true],
+    repaints: 0,
+  })
+  await page.reload()
+  await expect.poll(() => inkAt(page, 250, 240)).toBe(true)
+  expect(await inkAt(page, 283, 240)).toBe(false)
+  expect(await inkAt(page, 297, 270)).toBe(true)
+})
+
+test('a looping highlighter stays translucent across chunks, cached tiles and undo', async ({
+  page,
+}) => {
+  await line(page)
+  await page.reload()
+  await expect.poll(() => inkAt(page)).toBe(true)
+  await page.getByRole('button', { name: 'Highlighter' }).tap()
+  const alpha = await page.evaluate(() => {
+    const ink = document.querySelector<HTMLCanvasElement>('#ink')!
+    const send = (type: string, x: number) =>
+      ink.dispatchEvent(
+        new PointerEvent('pointer' + type, {
+          pointerType: 'pen',
+          pointerId: 17,
+          clientX: x,
+          clientY: 304,
+          pressure: 0.5,
+        }),
+      )
+    send('down', 412)
+    for (let i = 1; i <= 160; i++) send('move', 612 - Math.abs(80 - i) * 2.5)
+    const a = ink.getContext('2d')!.getImageData(512, 304, 1, 1).data[3]
+    send('up', 412)
+    return a
+  })
+  expect(alpha).toBeGreaterThan(95)
+  expect(alpha).toBeLessThan(110)
+  const blue = (x: number) =>
+    page.evaluate(
+      (x) =>
+        document
+          .querySelector<HTMLCanvasElement>('#paper')!
+          .getContext('2d')!
+          .getImageData(x, 304, 1, 1).data[2],
+      x,
+    )
+  const initial = await blue(512)
+  expect(initial).toBeGreaterThan(145)
+  expect(initial).toBeLessThan(165)
+  await page
+    .locator('#ink')
+    .evaluate((canvas) => canvas.dispatchEvent(new WheelEvent('wheel', { deltaX: 60 })))
+  await expect.poll(() => blue(385)).toBe(initial)
+  await expect.poll(() => blue(451)).toBe(initial)
+  await expect.poll(() => blue(452)).toBe(initial)
+  await page.locator('#undo').tap()
+  await expect.poll(() => blue(451)).toBeGreaterThan(220)
+  await page.locator('#redo').tap()
+  await expect.poll(() => blue(451)).toBe(initial)
 })

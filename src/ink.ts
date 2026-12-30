@@ -27,6 +27,52 @@ export function zoomAt(c: Camera, anchor: Point, screen: Point, zoom: number) {
   c.y = anchor.y - screen.y / c.zoom
 }
 
+// Smooth small deviations perpendicular to the stroke, measured in screen
+// pixels. Never hold the tip back, average endpoints or cut across reversals.
+export const SMOOTHING_WINDOW = 3
+export function smoothTail(points: Sample[], zoom: number) {
+  const end = points.length - 1
+  for (let i = end - 1; i >= Math.max(1, end - SMOOTHING_WINDOW); i--) {
+    const a = points[i - 1],
+      b = points[i],
+      c = points[i + 1]
+    const dx = c.x - a.x,
+      dy = c.y - a.y
+    const length2 = dx * dx + dy * dy
+    if (!length2) continue
+    const t = ((b.x - a.x) * dx + (b.y - a.y) * dy) / length2
+    if (t <= 0 || t >= 1) continue
+    const ex = a.x + t * dx - b.x,
+      ey = a.y + t * dy - b.y
+    const error = Math.hypot(ex, ey) * zoom
+    if (error >= 1.5) continue
+    const mix = 0.55 * Math.min(1, (1.5 - error) / 0.9, 5 / (Math.sqrt(length2) * zoom))
+    b.x += mix * ex
+    b.y += mix * ey
+    b.p += mix * (a.p + t * (c.p - a.p) - b.p)
+  }
+}
+
+export function bounds(points: Sample[], width: number, from = 0, to = points.length): BBox {
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity
+  for (let i = from; i < to; i++) {
+    const { x, y } = points[i]
+    minX = Math.min(minX, x)
+    minY = Math.min(minY, y)
+    maxX = Math.max(maxX, x)
+    maxY = Math.max(maxY, y)
+  }
+  return {
+    minX: minX - width,
+    minY: minY - width,
+    maxX: maxX + width,
+    maxY: maxY + width,
+  }
+}
+
 export function finish(
   id: number,
   pen: Pen,
@@ -34,27 +80,7 @@ export function finish(
   width: number,
   points: Sample[],
 ): Stroke {
-  let minX = Infinity,
-    minY = Infinity,
-    maxX = -Infinity,
-    maxY = -Infinity
-  for (const { x, y } of points) {
-    minX = Math.min(minX, x)
-    minY = Math.min(minY, y)
-    maxX = Math.max(maxX, x)
-    maxY = Math.max(maxY, y)
-  }
-  return {
-    id,
-    pen,
-    colour,
-    width,
-    points,
-    minX: minX - width,
-    minY: minY - width,
-    maxX: maxX + width,
-    maxY: maxY + width,
-  }
+  return { id, pen, colour, width, points, ...bounds(points, width) }
 }
 
 function segmentDistanceSquared(p: Point, a: Point, b: Point) {

@@ -1,5 +1,21 @@
 # Notebook renderer measurements
 
+## Handwriting in the editor
+
+Run `npm run build:web` and `npm run bench:ink` after installing the Playwright browsers. The script runs the built editor in fresh, local browser profiles. To compare against an earlier build, set `BENCH_DIST` to its absolute output directory.
+
+The test starts with 1,024 small strokes on a 1,024 × 768 viewport at 2× pixel density. It draws 72 short strokes across tile boundaries, discards 12 warm-ups, then traces a continuous 600-move stroke at four samples per frame. Both builds saved all 1,097 strokes.
+
+| Metric in ms, median / p95 | WebKit 27.2 before | WebKit after | Chromium 158 before | Chromium after |
+| --- | ---: | ---: | ---: | ---: |
+| Slower of the two frame intervals around pen lift | 76 / 163 | 17 / 20 | 16.7 / 16.8 | 16.7 / 16.8 |
+| Synchronous work at pen lift | 2 / 5 | <1 / 2 | 19.8 / 26.7 | 0.4 / 0.6 |
+| Synchronous work per frame in the last 60 frames of the long stroke | 1 / 3 | <1 / 1 | 10.3 / 15.9 | 0.2 / 0.3 |
+
+These are individual headless Linux runs of `d443c09` and the incremental ink renderer. Frame intervals use animation timestamps. Work timings use elapsed time in event dispatch and editor frame callbacks and exclude deferred drawing. WebKit reported some times as zero at millisecond resolution. The slowest measured pen-lift interval in the revised WebKit run was 57 ms. The synthetic events cannot measure physical Apple Pencil latency, display scan-out or the quality of a device's predictions.
+
+## Cached tile navigation
+
 Run `npm run build:web`, then `npm run preview` and open `/benchmark/`. Tap **Run on this device** and keep the tab visible. The test only uses synthetic tiles. It never opens the notebook database.
 
 Each isolated Vite 8.4.6 build contains RBush 4.0.1 and the same four pre-drawn 512 × 512 tiles. These are comparison fixtures, not the full editor. The camera moves and zooms over a 1,024 × 1,024 surface. We wait 20 frames and then record 120 consecutive requestAnimationFrame intervals. The p95 is the 114th value in ascending order. The figures below come from one headless Linux run per browser, with software WebGL in Chromium. They are not measurements of iPad hardware.

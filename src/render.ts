@@ -1,7 +1,16 @@
 import type { BBox } from 'rbush'
-import { clamp, type Camera, type Notebook, type Stroke, type Sample, type Paper } from './ink.ts'
+import {
+  bounds,
+  clamp,
+  SMOOTHING_WINDOW,
+  type Camera,
+  type Notebook,
+  type Stroke,
+  type Sample,
+  type Paper,
+} from './ink.ts'
 
-type Ink = Pick<Stroke, 'points' | 'pen' | 'colour' | 'width'>
+type Ink = Pick<Stroke, 'points' | 'pen' | 'colour' | 'width'> & { prediction?: Sample }
 type Context = CanvasRenderingContext2D
 const TAU = Math.PI * 2
 
@@ -10,10 +19,10 @@ function midpoint(a: Sample, b: Sample) {
 }
 
 // Join variable-width sections in a single fill so translucent ink never bands.
-function outline(ink: Ink): Path2D {
+function outline(ink: Ink, start = 1, end = ink.points.length): Path2D {
   const { points, width, pen } = ink
   const path = new Path2D()
-  let prev = points[0],
+  let prev = start === 1 ? points[0] : midpoint(points[start - 1], points[start]),
     radius = 0
   function dab(x: number, y: number, p: number) {
     const r = width * 0.5 * (pen === 'marker' ? 1 : 0.32 + 1.36 * p)
@@ -36,11 +45,13 @@ function outline(ink: Ink): Path2D {
     prev = { x, y, p }
   }
   dab(prev.x, prev.y, prev.p)
-  for (let i = 1; i < points.length; i++) {
+  for (let i = start; i < end; i++) {
     const a = prev,
       b = points[i],
       c = i === points.length - 1 ? b : midpoint(b, points[i + 1])
-    const steps = clamp(Math.ceil(Math.hypot(c.x - a.x, c.y - a.y) / 3), 1, 12)
+    // Subdivide bends more finely than straight runs, including small loops.
+    const bend = Math.hypot(a.x - 2 * b.x + c.x, a.y - 2 * b.y + c.y)
+    const steps = clamp(Math.ceil(Math.sqrt(bend / 0.4)), 1, 16)
     for (let j = 1; j <= steps; j++) {
       const t = j / steps,
         u = 1 - t
@@ -50,6 +61,10 @@ function outline(ink: Ink): Path2D {
         u * u * a.p + 2 * t * u * b.p + t * t * c.p,
       )
     }
+  }
+  if (end === points.length && ink.prediction) {
+    const { x, y, p } = ink.prediction
+    dab(x, y, p)
   }
   return path
 }
@@ -86,13 +101,45 @@ function paper(ctx: Context, style: Paper, c: Camera, scale: number, w: number, 
 
 const SIDE = 512,
   BLEED = 2
-type Tile = BBox & { image: HTMLCanvasElement }
+const CHUNK = 16
+function union(a: BBox, b: BBox): BBox {
+  return {
+    minX: Math.min(a.minX, b.minX),
+    minY: Math.min(a.minY, b.minY),
+    maxX: Math.max(a.maxX, b.maxX),
+    maxY: Math.max(a.maxY, b.maxY),
+  }
+}
+function tipBox(ink: Ink, start: number) {
+  const box = bounds(ink.points, ink.width, start - 1)
+  return ink.prediction ? union(box, bounds([ink.prediction], ink.width)) : box
+}
+function overlaps(a: BBox, b: BBox) {
+  return a.minX <= b.maxX && a.maxX >= b.minX && a.minY <= b.maxY && a.maxY >= b.minY
+}
+function pixels(box: BBox, c: Camera, z: number) {
+  const x = Math.floor((box.minX - c.x) * z) - 2
+  const y = Math.floor((box.minY - c.y) * z) - 2
+  const w = Math.ceil((box.maxX - c.x) * z) + 2 - x
+  const h = Math.ceil((box.maxY - c.y) * z) + 2 - y
+  return { x, y, w, h }
+}
+type Preview = {
+  points: Sample[]
+  prediction?: Sample
+  count: number
+  box: BBox
+  tail: BBox
+  fixed: { box: BBox; path: Path2D }[]
+}
+type Tile = BBox & { image: HTMLCanvasElement; additions: Stroke[] }
 export class Sheet {
   private cache = new Map<string, Tile>()
   private paths = new WeakMap<Stroke, Path2D>()
   private scale = 1
   private sheet: Context
   private live: Context
+  private draft?: Preview
   private book: Notebook
   constructor(sheet: HTMLCanvasElement, live: HTMLCanvasElement, book: Notebook) {
     this.sheet = sheet.getContext('2d', { alpha: false })!
@@ -100,16 +147,26 @@ export class Sheet {
     this.book = book
   }
   resize(w: number, h: number) {
-    this.scale = Math.min(3, window.devicePixelRatio || 1, Math.sqrt(9e6 / (w * h)))
+    const scale = Math.min(3, window.devicePixelRatio || 1, Math.sqrt(9e6 / (w * h)))
+    const width = Math.ceil(w * scale),
+      height = Math.ceil(h * scale)
+    if (
+      this.scale === scale &&
+      this.live.canvas.width === width &&
+      this.live.canvas.height === height
+    )
+      return false
+    this.draft = undefined
+    this.scale = scale
     for (const { canvas } of [this.sheet, this.live]) {
-      canvas.width = Math.ceil(w * this.scale)
-      canvas.height = Math.ceil(h * this.scale)
+      canvas.width = width
+      canvas.height = height
     }
+    return true
   }
   invalidate(box: BBox) {
     for (const [key, t] of this.cache) {
-      if (box.maxX >= t.minX && box.minX <= t.maxX && box.maxY >= t.minY && box.minY <= t.maxY)
-        this.evict(key, t)
+      if (overlaps(box, t)) this.evict(key, t)
     }
   }
   private evict(key: string, t: Tile) {
@@ -117,12 +174,27 @@ export class Sheet {
     // Release backing stores immediately on WebKit.
     t.image.width = t.image.height = 0
   }
+  private paintTile(ctx: Context, strokes: Stroke[], omitted: Set<Stroke>) {
+    for (const s of strokes) {
+      if (omitted.has(s)) continue
+      let path = this.paths.get(s)
+      if (!path) {
+        path = outline(s)
+        this.paths.set(s, path)
+      }
+      paint(ctx, s, path)
+    }
+  }
   private tile(ix: number, iy: number, level: number, omitted: Set<Stroke>) {
     const key = [ix, iy, level].join('/')
     const hit = this.cache.get(key)
     if (hit) {
       this.cache.delete(key)
       this.cache.set(key, hit)
+      if (hit.additions.length) {
+        this.paintTile(hit.image.getContext('2d')!, hit.additions, omitted)
+        hit.additions.length = 0
+      }
       return hit.image
     }
     const box = {
@@ -137,20 +209,16 @@ export class Sheet {
     image.width = image.height = SIDE + 2 * BLEED
     const ctx = image.getContext('2d')!
     ctx.setTransform(level, 0, 0, level, -ix * SIDE + BLEED, -iy * SIDE + BLEED)
-    for (const s of strokes) {
-      if (omitted.has(s)) continue
-      let path = this.paths.get(s)
-      if (!path) {
-        path = outline(s)
-        this.paths.set(s, path)
-      }
-      paint(ctx, s, path)
-    }
-    this.cache.set(key, { ...box, image })
+    this.paintTile(ctx, strokes, omitted)
+    this.cache.set(key, { ...box, image, additions: [] })
     if (this.cache.size > 48) this.evict(...this.cache.entries().next().value!)
     return image
   }
   draw(c: Camera, style: Paper, omitted: Set<Stroke>) {
+    if (this.draft) {
+      this.live.clearRect(0, 0, this.live.canvas.width, this.live.canvas.height)
+      this.draft = undefined
+    }
     const ctx = this.sheet,
       { width: w, height: h } = ctx.canvas
     paper(ctx, style, c, this.scale, w, h)
@@ -173,11 +241,68 @@ export class Sheet {
   preview(c: Camera, ink?: Ink) {
     const ctx = this.live,
       z = this.scale * c.zoom
-    ctx.resetTransform()
-    ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height)
+    if (this.draft && this.draft.points !== ink?.points) {
+      const { x, y, w, h } = pixels(this.draft.box, c, z)
+      ctx.clearRect(x, y, w, h)
+      this.draft = undefined
+    }
     if (!ink?.points.length) return
+    if (this.draft?.count === ink.points.length && this.draft.prediction === ink.prediction) return
+    const { points, width } = ink
+    const fixed = this.draft?.fixed ?? []
+    let start = 1 + fixed.length * CHUNK
+    const added = tipBox(ink, start)
+    const changed = this.draft ? union(this.draft.tail, added) : added
+    // Only the last samples can still change as new pen positions arrive.
+    while (start + CHUNK + SMOOTHING_WINDOW < points.length) {
+      const end = start + CHUNK
+      fixed.push({ box: bounds(points, width, start - 1, end + 1), path: outline(ink, start, end) })
+      start = end
+    }
+    this.draft = {
+      points,
+      prediction: ink.prediction,
+      count: points.length,
+      box: this.draft ? union(this.draft.box, added) : added,
+      tail: tipBox(ink, start),
+      fixed,
+    }
+    // Redraw just the changing region. Include earlier ink crossing that
+    // rectangle in the same fill to keep a highlighter stroke translucent.
+    const { x, y, w, h } = pixels(changed, c, z)
+    const area = {
+      minX: c.x + x / z,
+      minY: c.y + y / z,
+      maxX: c.x + (x + w) / z,
+      maxY: c.y + (y + h) / z,
+    }
+    const path = outline(ink, start)
+    for (const part of fixed) if (overlaps(part.box, area)) path.addPath(part.path)
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(x, y, w, h)
+    ctx.clip()
+    ctx.clearRect(x, y, w, h)
     ctx.setTransform(z, 0, 0, z, -z * c.x, -z * c.y)
-    paint(ctx, ink)
+    paint(ctx, ink, path)
+    ctx.restore()
+  }
+  append(c: Camera, stroke: Stroke) {
+    // Reuse finished curves, including for the next tile rebuild. Copying
+    // the live canvas here can force a full-resolution snapshot on WebKit.
+    const fixed = this.draft?.points === stroke.points ? this.draft.fixed : []
+    const path = outline(stroke, 1 + fixed.length * CHUNK)
+    for (const part of fixed) path.addPath(part.path)
+    this.paths.set(stroke, path)
+    const z = this.scale * c.zoom
+    this.sheet.setTransform(z, 0, 0, z, -z * c.x, -z * c.y)
+    paint(this.sheet, stroke, path)
+    this.sheet.resetTransform()
+    this.preview(c)
+    // Keep populated tiles for navigation. Only replay the additions on use.
+    for (const tile of this.cache.values()) {
+      if (overlaps(stroke, tile)) tile.additions.push(stroke)
+    }
   }
   export(style: Paper) {
     const { minX, minY, maxX, maxY } = this.book.index.toJSON() as BBox

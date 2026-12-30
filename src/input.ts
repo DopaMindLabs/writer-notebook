@@ -1,6 +1,7 @@
 import {
   clamp,
   finish,
+  smoothTail,
   touches,
   world,
   zoomAt,
@@ -29,7 +30,7 @@ interface Options {
   camera: Camera
   settings: WritingSettings
   book: Notebook
-  commit: (change: Change) => void
+  commit: (change: Change, freshInk?: Stroke) => void
   refresh: (sheet: boolean) => void
   invalidate: (box: Stroke) => void
   hidePanels: () => boolean
@@ -42,6 +43,7 @@ type Gesture = {
   kind: string
   tool: Pen | 'eraser'
   points: Sample[]
+  prediction?: Sample
   colour: string
   width: number
 }
@@ -60,6 +62,7 @@ export function attachInput(opts: Options) {
   let ignoreTouchUntil = 0
   let space = false
   let sawStylus = false
+  let predictionTimer = 0
 
   function measure() {
     const [a, b] = fingers.values()
@@ -132,11 +135,44 @@ export function attachInput(opts: Options) {
           ? clamp(e.pressure, 0.01, 1)
           : (last?.p ?? 0.35)
         : 0.5
-    points.push({ ...p, p: last ? 0.65 * pressure + 0.35 * last.p : pressure })
+    const mix = 0.32 + 0.33 * Math.min(distance / 5, 1)
+    points.push({ ...p, p: last ? last.p + mix * (pressure - last.p) : pressure })
+    if (active.kind === 'pen') smoothTail(points, camera.zoom)
+  }
+  // Limit a browser-supplied prediction to a short forward extension. It is
+  // kept outside the samples that are indexed, saved and used for undo.
+  function predict(g: Gesture, e: PointerEvent) {
+    clearTimeout(predictionTimer)
+    g.prediction = undefined
+    const next = e.getPredictedEvents?.()[0]
+    const a = g.points.at(-2),
+      b = g.points.at(-1)
+    if (!next || !a || !b) return
+    const p = world(camera, pos(next))
+    const dx = p.x - b.x,
+      dy = p.y - b.y
+    const vx = b.x - a.x,
+      vy = b.y - a.y
+    const distance = Math.hypot(dx, dy),
+      step = Math.hypot(vx, vy)
+    if (distance * camera.zoom < 0.25 || dx * vx + dy * vy < 0.8 * distance * step) return
+    const f = Math.min(
+      1,
+      8 / Math.max(1, next.timeStamp - e.timeStamp),
+      6 / (distance * camera.zoom),
+      (2 * step) / distance,
+    )
+    g.prediction = { x: b.x + dx * f, y: b.y + dy * f, p: b.p }
+    predictionTimer = window.setTimeout(() => {
+      if (active !== g) return
+      g.prediction = undefined
+      opts.refresh(false)
+    }, 34)
   }
   function finishGesture(cancel = false) {
     const g = active
     if (!g) return
+    clearTimeout(predictionTimer)
     active = undefined
     rubber.hidden = true
     if (g.kind === 'pen') ignoreTouchUntil = performance.now() + 280
@@ -145,11 +181,11 @@ export function attachInput(opts: Options) {
       omitted.clear()
       if (cancel) remove.forEach(opts.invalidate)
       else if (remove.length) opts.commit(book.edit({ add: [], remove }))
+      opts.refresh(true)
     } else if (!cancel && g.points.length) {
       const s = finish(book.allocateId(), g.tool, g.colour, g.width, g.points)
-      opts.commit(book.edit({ add: [s], remove: [] }))
-    }
-    opts.refresh(true)
+      opts.commit(book.edit({ add: [s], remove: [] }), s)
+    } else opts.refresh(false)
   }
   // Use the full touch list for a pinch, even if Safari cancels a pointer.
   // Touch identifiers and pointer IDs are separate. Only one stream owns the
@@ -233,6 +269,7 @@ export function attachInput(opts: Options) {
       const events = e.getCoalescedEvents?.() ?? []
       for (const input of events) sample(input)
       sample(e)
+      if (active.kind === 'pen' && active.tool !== 'eraser') predict(active, e)
       opts.refresh(active.tool === 'eraser')
       return
     }
@@ -306,7 +343,13 @@ export function attachInput(opts: Options) {
     },
     get ink() {
       return active && active.tool !== 'eraser'
-        ? { points: active.points, pen: active.tool, colour: active.colour, width: active.width }
+        ? {
+            points: active.points,
+            pen: active.tool,
+            colour: active.colour,
+            width: active.width,
+            prediction: active.prediction,
+          }
         : undefined
     },
   }

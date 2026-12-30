@@ -24,5 +24,7 @@ export function save(db: IDBDatabase, change: Change): Promise<void> {
     const ink = tx.objectStore('ink')
     for (const s of change.remove) ink.delete(s.id)
     for (const s of change.add) ink.put(s)
+    // All requests are queued. Begin the commit now, including on pagehide.
+    tx.commit?.()
   })
 }

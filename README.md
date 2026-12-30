@@ -25,7 +25,11 @@ npm ci
 npm run dev
 ```
 
-Vite serves the editor at `http://localhost:1420`. It uses TypeScript, two Canvas 2D layers and an RBush index. The active stroke is drawn separately from committed ink. Each stroke has one identity, even when it crosses multiple 512-pixel tiles. The renderer keeps up to 48 raster tiles and regenerates affected areas from stroke samples.
+Vite serves the editor at `http://localhost:1420`. It uses TypeScript, two Canvas 2D layers and an RBush index. Each stroke has one identity, even when it crosses multiple 512-pixel tiles. The renderer keeps up to 48 raster tiles.
+
+The transparent layer draws new samples during each pen event. It reuses finished sections and repaints just the area near the tip. The last three interior samples receive light position and pressure smoothing. Where available, the browser's first predicted pen sample can extend the preview by up to 6 screen pixels. Predictions never enter the saved stroke.
+
+Lifting the pen adds the real stroke directly to the paper. Cached tiles apply new ink when next displayed. Erasing and undo invalidate affected tiles so the renderer can restore the original stacking order.
 
 The working set currently includes the full stroke model in memory. Tiling bounds the raster cache, not the size of the document. The undo history holds the last 100 operations in this session.
 
@@ -58,6 +62,7 @@ npm test
 npm run build:web
 npx playwright install --with-deps chromium webkit
 npm run test:browser
+npm run bench:ink
 npm run bench:index
 ```
 

@@ -27,6 +27,7 @@ import {
   type Paper,
   type Camera,
   type Change,
+  type Stroke,
 } from './ink.ts'
 import { attachInput, type WritingSettings } from './input.ts'
 import { Sheet } from './render.ts'
@@ -139,16 +140,19 @@ try {
 const sheet = new Sheet(el<HTMLCanvasElement>('paper'), canvas, book)
 const zoomHint = el('zoom-hint')
 let zoomTimer = 0
-let frame = 0,
-  dirty = false
+let frame = 0
 function refresh(redraw = true) {
-  dirty ||= redraw
   if (frame) return
+  // Ink can go straight to the transparent layer during the input event.
+  if (!redraw) {
+    sheet.preview(camera, input.ink)
+    return
+  }
   frame = requestAnimationFrame(() => {
     frame = 0
-    if (dirty) sheet.draw(camera, settings.style, input.omitted)
-    dirty = false
+    sheet.draw(camera, settings.style, input.omitted)
     sheet.preview(camera, input.ink)
+    if (!document.body.dataset.ready) document.body.dataset.ready = 'true'
     const percent = Math.round(camera.zoom * 100) + '%'
     if (button('zoom').textContent !== percent) {
       button('zoom').textContent = percent
@@ -167,10 +171,16 @@ function updateButtons() {
   button('clear').disabled = button('export').disabled = !Number.isFinite(book.index.toJSON().minX)
 }
 let pending = 0
-function commit(change?: Change) {
+function commit(change?: Change, freshInk?: Stroke) {
   if (!change) return
-  for (const s of change.remove) sheet.invalidate(s)
-  for (const s of change.add) sheet.invalidate(s)
+  // A new topmost stroke can be composited in place. Edits which change
+  // stacking order, or a pending camera change, need the tiled renderer.
+  if (freshInk && !frame) sheet.append(camera, freshInk)
+  else {
+    for (const s of change.remove) sheet.invalidate(s)
+    for (const s of change.add) sheet.invalidate(s)
+    refresh()
+  }
   if (db) {
     pending++
     if (!failed) el('status').textContent = 'Saving…'
@@ -182,11 +192,11 @@ function commit(change?: Change) {
       })
   }
   updateButtons()
-  refresh()
 }
 
 function closePanels() {
   const wasOpen = !palette.hidden || !menu.hidden
+  if (!wasOpen) return false
   palette.hidden = menu.hidden = true
   for (const b of all('[aria-controls]')) b.setAttribute('aria-expanded', 'false')
   if (button('clear').textContent === 'Clear all writing?') resetClear()
@@ -221,8 +231,7 @@ const input = attachInput({
   },
 })
 function resize() {
-  sheet.resize(canvas.clientWidth || innerWidth, canvas.clientHeight || innerHeight)
-  refresh()
+  if (sheet.resize(canvas.clientWidth || innerWidth, canvas.clientHeight || innerHeight)) refresh()
 }
 new ResizeObserver(resize).observe(canvas)
 window.addEventListener('resize', resize)
@@ -426,7 +435,6 @@ updatePalette()
 updateButtons()
 paper(settings.style)
 resize()
-document.body.dataset.ready = 'true'
 
 if (
   import.meta.env.PROD &&

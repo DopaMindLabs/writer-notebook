@@ -1,4 +1,12 @@
 export {
+  defineBrush,
+  watercolour,
+  type BrushDefinition,
+  type BrushSpec,
+  type BrushDynamics,
+  type WashSettings,
+} from './brushes.js'
+export {
   createDrawing,
   type Drawing,
   type DrawingOptions,

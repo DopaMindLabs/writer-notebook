@@ -79,6 +79,8 @@
         <option value="pen">Pen</option>
         <option value="pencil">Pencil</option>
         <option value="marker">Highlighter</option>
+        <option value="watercolour">Watercolour</option>
+        <option value="indigo">Indigo wash</option>
         <option value="brush">Brush pen</option>
         <option value="monoline">Monoline</option>
         <option value="charcoal">Charcoal</option>
@@ -100,7 +102,7 @@
     <canvas aria-label="Drawing area"></canvas>
     <p role="status">Pinch or scroll to zoom. Save a PNG before closing this page.</p>
     <script type="module">
-      import { createDrawing, defaultBrush } from './dist/index.js'
+      import { createDrawing, defaultBrush, defineBrush, watercolour } from './dist/index.js'
       const get = (id) => document.getElementById(id)
       const tool = get('tool')
       const colour = get('colour')
@@ -119,16 +121,30 @@
         report(error)
         throw error
       }
+      const indigo = defineBrush({
+        ...watercolour,
+        id: 'indigo',
+        colour: '#3c378d',
+        width: 72,
+        flow: 0.62,
+        wetness: 0.92,
+        pooling: 0.32,
+      })
       function choose() {
         const name = tool.value
         colour.disabled = name === 'eraser' || name === 'hand'
-        pad.setTool(name, {
+        pad.setTool(name === indigo.id ? indigo : name, {
           colour: colour.value,
-          pressure: name === 'pen' || name === 'pencil' || name === 'brush',
+          pressure:
+            name === 'pen' ||
+            name === 'pencil' ||
+            name === 'brush' ||
+            name === 'watercolour' ||
+            name === indigo.id,
         })
       }
       tool.onchange = () => {
-        colour.value = defaultBrush(tool.value).colour
+        colour.value = tool.value === indigo.id ? indigo.colour : defaultBrush(tool.value).colour
         choose()
       }
       colour.oninput = choose

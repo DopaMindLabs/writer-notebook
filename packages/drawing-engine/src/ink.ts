@@ -1,15 +1,13 @@
-export type BBox = { minX: number; minY: number; maxX: number; maxY: number }
 import { smoothCurve } from './spline.js'
-
-export type Point = { x: number; y: number }
+import { nib, speedAt, type Nib, type Brush } from './brushes.js'
+import { layWash, washHit, type Wash } from './watercolour.js'
+import { clamp, cubic, distance, STRIDE, type Point, type Sample } from './geometry.js'
+export { clamp, cubic, distance, STRIDE, type Point, type Sample } from './geometry.js'
+export type { Brush, BrushTip } from './brushes.js'
+export type BBox = { minX: number; minY: number; maxX: number; maxY: number }
 export type Camera = Point & { zoom: number }
-export type Sample = Point & { p: number }
-export type BrushTip = 'brush' | 'monoline' | 'soft' | 'charcoal'
-export type Brush = { colour: string; width: number; opacity: number; tip?: BrushTip }
-export type Part = BBox & { data: Float64Array }
+export type Part = BBox & { data: Float64Array; wash?: Wash }
 export type Path = { brush: Brush; parts: Part[] }
-export const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
-export const distance = (a: Point, b: Point) => Math.hypot(b.x - a.x, b.y - a.y)
 export const world = (c: Camera, p: Point) => ({ x: c.x + p.x / c.zoom, y: c.y + p.y / c.zoom })
 export function zoomAt(c: Camera, anchor: Point, p: Point, scale: number) {
   c.zoom = clamp(scale, 0.125, 8)
@@ -34,9 +32,6 @@ export function box(x: number, y: number, w: number, h: number): BBox {
 export const width = (b: BBox) => b.maxX - b.minX
 export const height = (b: BBox) => b.maxY - b.minY
 
-// Each segment is a cubic centreline and a cubic radius. The shader works
-// in local pixel coordinates, while the document retains double precision.
-export const STRIDE = 12
 const BLOCK = 64,
   OVERLAP = 48
 function radius(p: Sample, b: Brush) {
@@ -56,6 +51,8 @@ function fit(
   brush: Brush,
   first: number,
   end: number,
+  nibs?: Nib[],
+  final = false,
   previous?: Part,
   prediction?: Sample,
 ): Part {
@@ -64,7 +61,10 @@ function fit(
   const count = Math.max(1, end - first + (prediction ? 1 : 0))
   const data = new Float64Array(count * STRIDE)
   const bounds = empty()
-  const r = (i: number) => radius(points[clamp(i, 0, points.length - 1)], brush)
+  const r = (i: number) => {
+    const j = clamp(i, 0, points.length - 1)
+    return nibs?.[j].radius ?? radius(points[j], brush)
+  }
   for (let n = 0; n < count; n++) {
     const i = first + n,
       j = (i - begin) * 6,
@@ -104,6 +104,10 @@ function fit(
       bounds.maxY = Math.max(bounds.maxY, y + pad)
     }
   }
+  if (brush.tip === 'watercolour' && nibs) {
+    const wash = layWash(data, nibs, first, previous?.wash?.phase ?? 0, final)
+    return { ...bounds, data, wash }
+  }
   return { ...bounds, data }
 }
 
@@ -116,17 +120,38 @@ export class Trace {
   readonly brush: Brush
   private readonly zoom: number
   private realTail?: Part
+  private readonly nibs?: Nib[]
+  private speed?: number
   constructor(brush: Brush, zoom: number) {
     this.brush = { ...brush }
     this.zoom = zoom
+    if (brush.id !== undefined || brush.tip === 'watercolour') this.nibs = []
   }
   add(p: Sample) {
     this.realTail = undefined
+    if (this.nibs) {
+      const prev = this.points.at(-1)
+      this.speed = speedAt(prev, p, this.zoom, this.speed)
+      // The first measured speed applies to the whole first span. Assuming
+      // zero at pointer-down would make sparse strokes start too dark.
+      if (prev && this.nibs.length === 1 && this.speed !== undefined)
+        this.nibs[0] = nib(this.brush, prev, this.speed)
+      this.nibs.push(nib(this.brush, p, this.speed ?? 0))
+    }
     this.points.push(p)
     const start = this.fixed.length * BLOCK
     if (this.points.length - 1 === start + BLOCK + OVERLAP) {
       this.fixed.push(
-        fit(this.points, this.zoom, this.brush, start, start + BLOCK, this.fixed.at(-1)),
+        fit(
+          this.points,
+          this.zoom,
+          this.brush,
+          start,
+          start + BLOCK,
+          this.nibs,
+          false,
+          this.fixed.at(-1),
+        ),
       )
     }
   }
@@ -140,6 +165,8 @@ export class Trace {
       this.brush,
       this.fixed.length * BLOCK,
       this.points.length - 1,
+      this.nibs,
+      true,
       this.fixed.at(-1),
       guess,
     )
@@ -149,16 +176,6 @@ export class Trace {
   finish(): Path {
     return { brush: this.brush, parts: [...this.fixed, this.tail(false)] }
   }
-}
-
-export function cubic(d: Float64Array, k: number, step: number, t: number) {
-  const s = 1 - t
-  return (
-    s * s * s * d[k] +
-    3 * s * s * t * d[k + step] +
-    3 * s * t * t * d[k + 2 * step] +
-    t * t * t * d[k + 3 * step]
-  )
 }
 
 // Maximal second derivative gives a screen-space chord error <= |B''|/(8 n²).
@@ -179,6 +196,10 @@ export function hits(path: Path, p: Point, r: number) {
   const area = box(p.x - r, p.y - r, 2 * r, 2 * r)
   for (const part of path.parts) {
     if (!overlaps(part, area)) continue
+    if (part.wash) {
+      if (washHit(part.wash, p, r)) return true
+      continue
+    }
     const d = part.data
     for (let k = 0; k < d.length; k += STRIDE) {
       const count = divisions(d, k, 1, Math.min(r * 0.15, 0.35))

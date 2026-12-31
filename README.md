@@ -12,16 +12,20 @@
 - Drag an item or draw a selection rectangle around several items. Drag the corner to resize, or either end of an arrow to aim it. The selection menu lets you duplicate, bring to front or delete. A single coloured item also has a colour control.
 - The notebook menu holds paper styles, the save status and **Export PNG**. It takes two taps to clear the board. Undo is available for the last 100 edits in this session.
 
-On a keyboard, use P for pen, B for pencil, M for highlighter, E for eraser, V for selection and H for hand. Hold Space to pan. Use ⌘/Ctrl + Z to undo and add Shift to redo.
+On a keyboard, use P for pen, B for pencil, M for highlighter, W for watercolour, E for eraser, V for selection and H for hand. Hold Space to pan. Use ⌘/Ctrl + Z to undo and add Shift to redo.
 
 ## Drawing tools
 
-Tap the paintbrush in the toolbar. **Brush pen** varies with pressure, **Monoline** keeps its width, **Airbrush** softens the edges and **Charcoal** adds grain. The six geometry tools draw lines, arrows, rectangles, ellipses, triangles and diamonds. Drag to draw several in a row. The separate Shapes button places one at the centre for immediate editing.
+Tap the paintbrush in the toolbar and choose **Watercolour**. Press harder for a broader, darker wash. Tilt the Pencil to turn the tip, move faster for a lighter stroke or paint over an area to deepen the colour. Pressure and tilt depend on stylus support.
+
+Tap the colour circle to adjust **Pigment**, **Water**, **Grain** and **Edge pooling**. These change the amount of paint, the softness of the wash, the paper texture and the darkness of the rim. **Reset** restores those four controls and keeps your colour, opacity and width.
+
+**Brush pen** varies with pressure, **Monoline** keeps its width, **Airbrush** softens the edges and **Charcoal** adds grain. The six geometry tools draw lines, arrows, rectangles, ellipses, triangles and diamonds. Drag to draw several in a row. The separate Shapes button places one at the centre for immediate editing.
 
 - Choose outline, tint or solid before drawing. Turn on snapping or hold Shift for equal sides and 45° angles. Select an existing shape to cycle the fill or change its colour.
 - Tap the colour circle for the wheel. Drag across the wheel for hue and saturation, then set brightness and opacity with the side sliders. You can also type a hex colour.
 - Tap **Save** for Favourites, or **+** to create a named palette with the current colour. Choose a palette from the dropdown. Tap the edit icon to remove colours or rename or delete your own palettes.
-- Set thickness with the slider or enter a precise value. Pen, pencil, monoline and shape strokes go up to 100 px. The highlighter, brush pen, charcoal and eraser reach 160 px. Airbrush reaches 240 px. Tap the active eraser again to change its size.
+- Set thickness with the slider or enter a precise value. Pen, pencil, monoline and shape strokes go up to 100 px. The highlighter, brush pen, charcoal and eraser reach 160 px. Airbrush and watercolour reach 240 px. Tap the active eraser again to change its size.
 
 ## Storage and updates
 
@@ -38,7 +42,7 @@ Notebook imports both packages through their public exports. They can be install
 - [@dopamindlabs/drawing-engine](packages/drawing-engine/README.md) handles WebGL rendering, pen input, spatial queries, the camera and history. Build its installable archive with `npm run pack:engine`.
 - [@dopamindlabs/drawing-controls](packages/drawing-controls/README.md) provides the toolbar, colour wheel, palette manager and zoom controls. Each has an individual import. Build its installable archive with `npm run pack:controls`.
 
-Notebook chooses the tools and connects callbacks in [src/tools.ts](src/tools.ts) and [src/main.ts](src/main.ts). The app owns selection, text, images, menus and persistence. [Try the controls on an SVG](https://writer-notebook.vercel.app/controls/index.html) to switch skins and edit colours without loading the drawing engine or accessing your notebook.
+Notebook uses the public [custom brush API](packages/drawing-engine/README.md#custom-brushes) to define its watercolour preset. It chooses the tools and connects callbacks in [src/tools.ts](src/tools.ts) and [src/main.ts](src/main.ts). The app owns selection, text, images, menus and persistence. [Try the controls on an SVG](https://writer-notebook.vercel.app/controls/index.html) to switch skins and edit colours without loading the drawing engine or accessing your notebook.
 
 ## Drawing engine
 
@@ -48,7 +52,8 @@ The following paths are relative to `packages/drawing-engine/` unless stated oth
 2. `src/spline.ts` fits cubic curves at the original writing scale. `src/ink.ts` fits pressure separately and stores the curves with double-precision coordinates. Long strokes seal 64 spans at a time. Predicted points exist only in the live tip.
 3. `src/board.ts` indexes all objects and applies reversible edits. The app’s `src/storage.ts` saves each edit in one transaction. Imported pictures use encoded bytes to avoid WebKit file-storage failures.
 4. `src/gl/` converts visible curves to camera-relative GPU data. It chooses the subdivision count from curvature and display scale. Instanced shaders draw antialiased, variable-width segments into a coverage mask. Each highlighter stroke blends once.
-5. The GPU keeps the board behind the active pen. Writing updates only the changed area. Panning and zooming reuse up to 32 tiles with a two-pixel border. The board model and decoded pictures still occupy memory as the document grows.
+5. `src/watercolour.ts` spaces imprints along the curve. `src/gl/wash.ts` accumulates water and pigment in separate channels. The paper texture stays in board coordinates during navigation and export.
+6. The GPU keeps the board behind the active pen. Writing updates only the changed area. Panning and zooming reuse up to 32 tiles with a two-pixel border. The board model and decoded pictures still occupy memory as the document grows.
 
 Canvas 2D handles text rasterisation, image resizing and PNG encoding. Ink, paper, shape rendering and board composition use WebGL 2. A lost graphics context can be rebuilt from the in-memory board.
 
@@ -75,7 +80,7 @@ npm run test:browser
 npm run bench:ink
 ```
 
-To repeat the 14 behaviour scenarios from `v0.1.0-alpha.1` on a new build, run `npm run test:browser -- tests/board.spec.ts tests/engine.spec.ts`. Both files and the Playwright configuration are unchanged in alpha.2. The full suite also checks the independent controls and brush API in separate specs.
+To repeat the 14 behaviour scenarios from `v0.1.0-alpha.1` on a new build, run `npm run test:browser -- tests/board.spec.ts tests/engine.spec.ts`. Both files and the Playwright configuration are unchanged in alpha.3. The full suite also checks the independent controls, custom brush API, wash rendering and persistence.
 
 Browser tests read actual WebGL pixels before and after navigation and reload. They cover pressure, missing events, repeated samples, a 64× change in scale, highlighter overlap, object editing, PNG content, offline launch, save failures and graphics recovery.
 

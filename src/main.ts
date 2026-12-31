@@ -225,6 +225,7 @@ const shortcuts: Record<string, Tool> = {
   v: 'select',
   h: 'hand',
   e: 'eraser',
+  w: 'watercolour',
   d: 'brush',
   l: 'line',
   r: 'box',

@@ -19,7 +19,7 @@ export function rgb(colour: string) {
   const c = Number.parseInt(colour.slice(1), 16)
   return [(c >> 16) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255] as const
 }
-function program(gl: GL, frag: string, vert = shader.triangle) {
+export function program(gl: GL, frag: string, vert = shader.triangle) {
   const p = gl.createProgram()!
   for (const [type, src] of [
     [gl.VERTEX_SHADER, vert],
@@ -90,11 +90,11 @@ export class Device {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
     return texture
   }
-  target(w: number, h: number, mask = false): Texture {
+  target(w: number, h: number, mask: boolean | 'wash' = false): Texture {
     const gl = this.gl,
       texture = this.texture(),
       fb = gl.createFramebuffer()!
-    gl.texStorage2D(gl.TEXTURE_2D, 1, mask ? gl.R8 : gl.RGBA8, w, h)
+    gl.texStorage2D(gl.TEXTURE_2D, 1, mask === 'wash' ? gl.RG8 : mask ? gl.R8 : gl.RGBA8, w, h)
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb)
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0)
     if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE)

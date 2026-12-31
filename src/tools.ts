@@ -25,6 +25,7 @@ import {
   Brush as BrushIcon,
   PenLine,
   SprayCan,
+  Droplets,
   PencilLine,
   PaintBucket,
   Triangle,
@@ -33,7 +34,15 @@ import {
 } from 'lucide'
 import type { Brush, BrushTip, Camera } from '@dopamindlabs/drawing-engine'
 import type { Paper } from '@dopamindlabs/drawing-engine'
-import { defaultBrush, figureNames, type FigureKind, type Fill } from '@dopamindlabs/drawing-engine'
+import {
+  defineBrush,
+  watercolour,
+  type WashSettings,
+  defaultBrush,
+  figureNames,
+  type FigureKind,
+  type Fill,
+} from '@dopamindlabs/drawing-engine'
 
 import type { Drawing } from '@dopamindlabs/drawing-engine'
 import { createToolbar, type Toolbar } from '@dopamindlabs/drawing-controls/toolbar'
@@ -71,6 +80,7 @@ const icons = {
   Brush: BrushIcon,
   PenLine,
   SprayCan,
+  Droplets,
   PencilLine,
   PaintBucket,
   Triangle,
@@ -84,6 +94,7 @@ const labels: Record<Instrument, string> = {
   pen: 'Pen',
   pencil: 'Pencil',
   marker: 'Highlighter',
+  watercolour: 'Watercolour',
   brush: 'Brush pen',
   monoline: 'Monoline',
   soft: 'Airbrush',
@@ -92,6 +103,7 @@ const labels: Record<Instrument, string> = {
   ...figureNames,
 }
 const drawings: Record<BrushTip | FigureKind, string> = {
+  watercolour: 'droplets',
   brush: 'brush',
   monoline: 'pen-line',
   soft: 'spray-can',
@@ -106,6 +118,7 @@ const drawings: Record<BrushTip | FigureKind, string> = {
 const drawingTool = (name: Tool): name is keyof typeof drawings => Object.hasOwn(drawings, name)
 function maximum(name: Instrument) {
   switch (name) {
+    case 'watercolour':
     case 'soft':
       return 240
     case 'marker':
@@ -181,6 +194,7 @@ let selection: { colour: string; apply: (colour: string) => void } | undefined
 const swatch = document.createElement('span')
 swatch.setAttribute('part', 'swatch')
 const drawIcons = {
+  watercolour: Droplets,
   brush: BrushIcon,
   monoline: PenLine,
   soft: SprayCan,
@@ -215,7 +229,53 @@ export function closePanels() {
 export function pickingColour() {
   return !el('palette').hidden
 }
+const washControls: Record<keyof WashSettings, string> = {
+  flow: 'Pigment',
+  wetness: 'Water',
+  granulation: 'Grain',
+  pooling: 'Edge pooling',
+}
+function mountWashSettings() {
+  const controls = el('washSliders')
+  const sliders = new Map<keyof WashSettings, () => void>()
+  for (const key of Object.keys(washControls) as (keyof WashSettings)[]) {
+    const row = document.createElement('label')
+    const label = document.createElement('span')
+    label.textContent = washControls[key]
+    const input = document.createElement('input')
+    input.type = 'range'
+    input.min = '0'
+    input.max = '100'
+    input.id = 'wash-' + key
+    const number = document.createElement('output')
+    number.htmlFor.add(input.id)
+    function refresh() {
+      input.value = String(Math.round(prefs.brushes.watercolour[key]! * 100))
+      number.value = input.value + '%'
+    }
+    input.oninput = () => {
+      prefs.brushes.watercolour[key] = input.valueAsNumber / 100
+      number.value = input.value + '%'
+      syncEngine()
+      queueSave()
+    }
+    row.htmlFor = input.id
+    row.append(label, input, number)
+    controls.append(row)
+    refresh()
+    sliders.set(key, refresh)
+  }
+  btn('washReset').onclick = () => {
+    for (const [key, refresh] of sliders) {
+      prefs.brushes.watercolour[key] = watercolour[key]
+      refresh()
+    }
+    syncEngine()
+    remember()
+  }
+}
 function showPicker() {
+  el('washSettings').hidden = !!selection || instrument !== 'watercolour'
   const eraser = !selection && instrument === 'eraser'
   const brush = prefs.brushes[instrument]
   wheel.configure({
@@ -254,6 +314,16 @@ function syncEngine() {
   if (tool === 'select') return
   if (tool === 'hand') {
     engine.setTool('hand')
+    return
+  }
+  if (tool === 'watercolour') {
+    const preset = defineBrush({
+      ...watercolour,
+      ...prefs.brushes.watercolour,
+      id: 'notebook-wash',
+      tip: 'watercolour',
+    })
+    engine.setTool(preset, { pressure: prefs.pressure })
     return
   }
   const { colour, opacity, width } = prefs.brushes[tool]
@@ -386,6 +456,7 @@ export function setupTools(drawing: Drawing, actions: AppActions, unselect: () =
     },
     onApply: finishColour,
   })
+  mountWashSettings()
   wheel.mount(el('colourHost'))
   palettes.mount(el('paletteHost'))
   btn('more').onclick = () => panel('menu')

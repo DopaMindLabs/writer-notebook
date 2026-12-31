@@ -1,4 +1,4 @@
-name: Tag v0.1.0-alpha.2
+name: Tag v0.1.0-alpha.3
 
 on:
   push:
@@ -10,7 +10,7 @@ permissions: {}
 jobs:
   tag:
     # Only the push introducing this alpha can create its tag.
-    if: github.repository == 'DopaMindLabs/writer-notebook' && github.event.before == '8854aabab66caad9bd7060cf7ed77c0462fb40d9'
+    if: github.repository == 'DopaMindLabs/writer-notebook' && github.event.before == '83b91e0fa66848c8e5faf3c38de894ef335bc8e6'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -21,8 +21,8 @@ jobs:
         run: |
           set -euo pipefail
           repo="repos/$GITHUB_REPOSITORY"
-          version=0.1.0-alpha.2
-          for file in package.json packages/drawing-engine/package.json packages/drawing-controls/package.json src-tauri/tauri.conf.json; do
+          version=0.1.0-alpha.3
+          for file in package.json packages/drawing-engine/package.json src-tauri/tauri.conf.json; do
             actual=$(gh api "$repo/contents/$file?ref=$GITHUB_SHA" --jq .content | base64 --decode | jq -er .version)
             test "$actual" = "$version"
           done

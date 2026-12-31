@@ -1,3 +1,4 @@
+import { DAB_SIZE } from './watercolour.js'
 import RBush from 'rbush'
 import type { BBox } from './ink.js'
 import { empty, extend, width, height, hits, STRIDE, type Path, type Point } from './ink.js'
@@ -46,6 +47,15 @@ export function move(item: Item, from: BBox, to: BBox): Item {
         d[k + 2 * j + 1] = y(d[k + 2 * j + 1])
         d[k + 8 + j] *= sx
       }
+    }
+    if (part.wash) {
+      const dabs = part.wash.dabs.slice()
+      for (let j = 0; j < dabs.length; j += DAB_SIZE) {
+        dabs[j] = x(dabs[j])
+        dabs[j + 1] = y(dabs[j + 1])
+        dabs[j + 2] *= sx
+      }
+      return { ...rect(part), data: d, wash: { ...part.wash, dabs } }
     }
     return { ...rect(part), data: d }
   })

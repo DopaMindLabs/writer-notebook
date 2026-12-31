@@ -71,13 +71,16 @@
         <span id="storage">Saved on this device</span><button id="reload">Reload</button>
       </div>
       <small
-        >Alpha · 0.1.0-alpha.2 · WebGL 2 · <span id="build" data-version="__NOTEBOOK_BUILD__"></span
+        >Alpha · 0.1.0-alpha.3 · WebGL 2 · <span id="build" data-version="__NOTEBOOK_BUILD__"></span
       ></small>
     </section>
 
     <section id="drawing" part="panel drawing" class="panel" aria-label="Drawing tools" hidden>
       <h2>Brushes</h2>
       <div id="brushes" part="brushes">
+        <button part="brush" data-brush="watercolour" aria-keyshortcuts="W">
+          <i data-lucide="droplets"></i>Watercolour<span></span>
+        </button>
         <button part="brush" data-brush="brush">
           <i data-lucide="brush"></i>Brush pen<span></span>
         </button>
@@ -109,6 +112,14 @@
     </section>
     <section id="palette" class="panel" aria-label="Colour picker" hidden>
       <div id="colourHost"></div>
+      <div id="washSettings" role="group" aria-label="Watercolour settings" hidden>
+        <hr />
+        <div class="washHeader">
+          <h2>Wash</h2>
+          <button id="washReset" aria-label="Reset wash settings">Reset</button>
+        </div>
+        <div id="washSliders"></div>
+      </div>
       <hr id="colourRule" />
       <div id="paletteHost"></div>
     </section>

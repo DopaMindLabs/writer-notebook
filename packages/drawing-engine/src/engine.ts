@@ -1,3 +1,4 @@
+import { defineBrush, watercolour, validateBrush, type BrushDefinition } from './brushes.js'
 import { Board, bounds, type Item, type Edit, type Paper } from './board.js'
 import {
   Trace,
@@ -19,6 +20,7 @@ export type ToolName = 'pen' | 'pencil' | 'marker' | BrushTip | FigureKind | 'ha
 export type DrawingEvent = 'tool' | 'edit' | 'dispose'
 export type ToolOptions = {
   tool: ToolName
+  preset?: BrushDefinition
   colour?: string
   width?: number
   opacity?: number
@@ -31,9 +33,9 @@ export interface DrawingOptions extends Partial<DrawingSnapshot> {
   /** An optional shared scene model. Supply this or items. */
   board?: Board
   images?: WeakMap<ArrayBuffer, HTMLImageElement>
-  tool?: ToolOptions
+  tool?: ToolOptions | BrushDefinition
   /** Return false to decline a contact, or a gesture to handle it in the host. */
-  onStart?: (event: PointerEvent) => ToolOptions | Gesture | false | undefined
+  onStart?: (event: PointerEvent) => ToolOptions | BrushDefinition | Gesture | false | undefined
   onChange?: (edit: Edit) => void
   onRender?: (camera: Camera, previewing: boolean) => void
   onNavigate?: () => void
@@ -45,6 +47,8 @@ export interface DrawingOptions extends Partial<DrawingSnapshot> {
 export function defaultBrush(tool: ToolName): Brush {
   const base = { colour: '#232725', width: 2.5, opacity: 1 }
   switch (tool) {
+    case 'watercolour':
+      return { ...watercolour }
     case 'pen':
       return { ...base, width: 2.25 }
     case 'pencil':
@@ -65,23 +69,24 @@ export function defaultBrush(tool: ToolName): Brush {
       return base
   }
 }
+function resolveTool(choice: ToolOptions | BrushDefinition): ToolOptions {
+  if ('id' in choice) {
+    const preset = defineBrush(choice)
+    return { tool: preset.tip, preset }
+  }
+  if (choice.preset) {
+    if (choice.preset.tip !== choice.tool)
+      throw new TypeError('Preset and tool must use the same tip')
+    return { ...choice, preset: defineBrush(choice.preset) }
+  }
+  return { ...choice }
+}
 function brushOf(style: ToolOptions): Brush {
-  const brush = defaultBrush(style.tool)
-  if (style.colour !== undefined) {
-    if (!/^#[\da-fA-F]{6}$/.test(style.colour))
-      throw new TypeError('Expected a six-digit hex colour')
-    brush.colour = style.colour
-  }
-  if (style.width !== undefined) {
-    if (!Number.isFinite(style.width) || style.width <= 0)
-      throw new RangeError('Width must be positive')
-    brush.width = style.width
-  }
-  if (style.opacity !== undefined) {
-    if (!Number.isFinite(style.opacity) || style.opacity < 0 || style.opacity > 1)
-      throw new RangeError('Opacity must be between 0 and 1')
-    brush.opacity = style.opacity
-  }
+  const brush = style.preset ? { ...style.preset } : defaultBrush(style.tool)
+  if (style.colour !== undefined) brush.colour = style.colour
+  if (style.width !== undefined) brush.width = style.width
+  if (style.opacity !== undefined) brush.opacity = style.opacity
+  validateBrush(brush)
   return brush
 }
 function validateCamera(c: Camera) {
@@ -94,7 +99,7 @@ export function createDrawing(canvas: HTMLCanvasElement, options: DrawingOptions
   const camera = options.camera ?? { x: 0, y: 0, zoom: 1 }
   validateCamera(camera)
   let paper = options.paper ?? 'blank'
-  let active: ToolOptions = { ...options.tool, tool: options.tool?.tool ?? 'pen' }
+  let active = resolveTool(options.tool ?? { tool: 'pen' })
   brushOf(active)
   const listeners = new Set<(event: DrawingEvent) => void>()
   function notify(event: DrawingEvent) {
@@ -282,7 +287,15 @@ export function createDrawing(canvas: HTMLCanvasElement, options: DrawingOptions
         if (length < 0.15) return
         if (pressure && event.pressure > 0) force = clamp(event.pressure, 0.01, 1)
         const mix = 0.32 + 0.33 * Math.min(length / 5, 1)
-        g.add({ ...p, p: prev ? prev.p + mix * (force - prev.p) : force })
+        const sample: Sample = { ...p, p: prev ? prev.p + mix * (force - prev.p) : force }
+        if (brush.id !== undefined) {
+          sample.time = event.timeStamp
+          if (event.pointerType === 'pen') {
+            sample.tiltX = event.tiltX
+            sample.tiltY = event.tiltY
+          }
+        }
+        g.add(sample)
       },
       preview(event) {
         clearTimeout(timer)
@@ -362,7 +375,7 @@ export function createDrawing(canvas: HTMLCanvasElement, options: DrawingOptions
       const choice = options.onStart?.(e)
       if (choice === false) return
       if (choice && 'sample' in choice) return choice
-      const style = choice ?? active
+      const style = choice ? resolveTool(choice) : active
       if (e.button === 1 || style.tool === 'hand') return moveBoard(e)
       if (e.pointerType === 'pen' && (e.button === 5 || e.buttons & 32) && style.tool !== 'eraser')
         return eraser(24)
@@ -431,22 +444,32 @@ export function createDrawing(canvas: HTMLCanvasElement, options: DrawingOptions
       listeners.delete(listener)
     }
   }
-  function setBrush(patch: Pick<ToolOptions, 'width' | 'colour' | 'opacity' | 'pressure'>) {
+  function setBrush(
+    patch: Pick<ToolOptions, 'width' | 'colour' | 'opacity' | 'pressure'> | BrushDefinition,
+  ) {
+    if ('id' in patch) return setTool(patch)
     setTool(active.tool, { ...active, ...patch })
   }
-  function setTool(tool: ToolName, settings: Omit<ToolOptions, 'tool'> = {}) {
-    const next = { ...settings, tool }
-    brushOf(next)
+  function setTool(tool: ToolName | BrushDefinition, settings: Omit<ToolOptions, 'tool'> = {}) {
+    const next = resolveTool(
+      typeof tool === 'string'
+        ? { ...settings, tool }
+        : { ...settings, tool: tool.tip, preset: tool },
+    )
+    const brush = brushOf(next)
+    renderer?.prepareBrush(brush)
     input.finish()
     active = next
     notify('tool')
   }
-  function addStroke(samples: readonly Sample[], style: ToolOptions = active) {
+  function addStroke(samples: readonly Sample[], style: ToolOptions | BrushDefinition = active) {
     if (!samples.length) return
-    const pen = new Trace(brushOf(style), camera.zoom)
+    const resolved = resolveTool(style)
+    const pen = new Trace(brushOf(resolved), camera.zoom)
     for (const p of samples) {
-      if (![p.x, p.y, p.p].every(Number.isFinite)) throw new TypeError('Invalid sample')
-      pen.add({ ...p, p: clamp(p.p, 0, 1) })
+      if (![p.x, p.y, p.p, p.time ?? 0, p.tiltX ?? 0, p.tiltY ?? 0].every(Number.isFinite))
+        throw new TypeError('Invalid sample')
+      pen.add({ ...p, p: resolved.pressure === false ? 0.5 : clamp(p.p, 0, 1) })
     }
     input.finish()
     return addPath(pen)
@@ -455,7 +478,7 @@ export function createDrawing(canvas: HTMLCanvasElement, options: DrawingOptions
     kind: FigureKind,
     from: Point,
     to: Point,
-    settings: Omit<ToolOptions, 'tool'> = {},
+    settings: Omit<ToolOptions, 'tool' | 'preset'> = {},
   ) {
     if (![from.x, from.y, to.x, to.y].every(Number.isFinite))
       throw new TypeError('Invalid coordinates')

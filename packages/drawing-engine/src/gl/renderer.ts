@@ -12,6 +12,7 @@ import {
   height,
 } from '../ink.js'
 import { Device, type View, type Texture, type Target, whole, pixels } from './device.js'
+import { WashBatch } from './wash.js'
 import { Batch } from './batch.js'
 import { Objects } from './objects.js'
 
@@ -33,6 +34,8 @@ type Live = {
 export class Renderer {
   private readonly dev: Device
   private readonly batch: Batch
+  private wash?: WashBatch
+  private prefixWet = false
   private readonly objects: Objects
   private readonly board: Board
   private readonly tiles = new Map<string, Tile>()
@@ -59,6 +62,7 @@ export class Renderer {
     this.tiles.clear()
     this.dev.release(this.scene)
     this.dev.release(this.prefix)
+    this.wash?.dispose()
     this.batch.dispose()
     this.objects.dispose()
     this.dev.dispose()
@@ -81,7 +85,19 @@ export class Renderer {
     this.prefix = undefined
     this.live = undefined
     this.scene = this.dev.target(this.screen.w, this.screen.h)
-    this.batch.resize(Math.max(TEXELS, this.screen.w), Math.max(TEXELS, this.screen.h))
+    const mw = Math.max(TEXELS, this.screen.w),
+      mh = Math.max(TEXELS, this.screen.h)
+    this.batch.resize(mw, mh)
+    this.wash?.resize(mw, mh)
+  }
+  // The paint shader and two-channel mask only exist when a wash is used.
+  prepareBrush(brush: Brush) {
+    if (brush.tip !== 'watercolour') return this.batch
+    if (!this.wash) {
+      this.wash = new WashBatch(this.dev)
+      this.wash.resize(Math.max(TEXELS, this.screen.w), Math.max(TEXELS, this.screen.h))
+    }
+    return this.wash
   }
   invalidate(items: Item[]) {
     for (const item of items) {
@@ -112,15 +128,16 @@ export class Renderer {
   // Adjacent, opaque ink of the same colour shares one coverage pass.
   // Keep independent passes across colour, object and transparency boundaries.
   private render(t: Target, v: View, items: Item[], omit: Set<Item>) {
-    const mask = this.batch.mask(t)
+    let batch: Batch | WashBatch = this.batch
     let brush: Brush | undefined,
       area = empty()
     const flush = () => {
       if (!brush) return
       const dirty = pixels(area, v, t)
+      const mask = batch.mask(t)
       this.dev.clear(mask, dirty)
-      this.batch.paint(mask, dirty, v, brush)
-      this.batch.apply(t, dirty, brush)
+      batch.paint(mask, dirty, v, brush)
+      batch.apply(t, dirty, brush, v)
       brush = undefined
       area = empty()
     }
@@ -138,12 +155,14 @@ export class Renderer {
           item.brush.colour !== brush.colour ||
           brush.tip !== item.brush.tip ||
           brush.tip === 'soft' ||
+          brush.tip === 'watercolour' ||
           brush.tip === 'charcoal')
       )
         flush()
       brush = item.brush
+      batch = this.prepareBrush(brush)
       extend(area, item)
-      for (const part of item.parts) this.batch.add(part, v, t)
+      for (const part of item.parts) batch.add(part, v, t)
     }
     flush()
   }
@@ -224,7 +243,7 @@ export class Renderer {
   preview(trace: Trace) {
     const t = this.screen,
       dev = this.dev,
-      batch = this.batch,
+      batch = this.prepareBrush(trace.brush),
       v = this.view
     if (this.live?.trace !== trace) {
       this.cancel()
@@ -233,10 +252,15 @@ export class Renderer {
     const live = this.live,
       tail = trace.tail()
     const dirty = extend(extend(empty(), tail), live.tail)
-    // A sealed prefix has its own one-channel GPU mask. Only the changing
+    // A sealed prefix has its own GPU mask. Only the changing
     // tip and any prediction need repainting, even on overlapping loops.
     while (live.count < trace.fixed.length) {
-      this.prefix ??= dev.target(t.w, t.h, true)
+      const wet = trace.brush.tip === 'watercolour'
+      if (!this.prefix || this.prefixWet !== wet) {
+        dev.release(this.prefix)
+        this.prefix = dev.target(t.w, t.h, wet ? 'wash' : true)
+        this.prefixWet = wet
+      }
       if (!live.count) dev.clear(this.prefix)
       const part = trace.fixed[live.count++]
       batch.add(part, v, t)
@@ -256,7 +280,7 @@ export class Renderer {
     batch.add(tail, v, t)
     batch.paint(mask, region, v, trace.brush)
     dev.copy(this.scene, t, region)
-    batch.apply(t, region, trace.brush)
+    batch.apply(t, region, trace.brush, v)
   }
   previewObjects(items: Item[]) {
     const next = bounds(items)

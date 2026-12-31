@@ -10,7 +10,10 @@ import {
   type Paper,
 } from './ink.ts'
 
-type Ink = Pick<Stroke, 'points' | 'pen' | 'colour' | 'width'> & { prediction?: Sample }
+type Ink = Pick<Stroke, 'points' | 'pen' | 'colour' | 'width'> & {
+  prediction?: Sample
+  stylus?: boolean
+}
 type Context = CanvasRenderingContext2D
 const TAU = Math.PI * 2
 
@@ -102,6 +105,7 @@ function paper(ctx: Context, style: Paper, c: Camera, scale: number, w: number, 
 const SIDE = 512,
   BLEED = 2
 const CHUNK = 16
+const PEN_CHUNK = 24
 function union(a: BBox, b: BBox): BBox {
   return {
     minX: Math.min(a.minX, b.minX),
@@ -128,6 +132,8 @@ type Preview = {
   points: Sample[]
   prediction?: Sample
   count: number
+  // Only an opaque stylus stroke can settle on paper before the pen lifts.
+  settledThrough: number
   box: BBox
   tail: BBox
   fixed: { box: BBox; path: Path2D }[]
@@ -139,6 +145,10 @@ export class Sheet {
   private scale = 1
   private sheet: Context
   private live: Context
+  private tip?: Context
+  private tipX = 0
+  private tipY = 0
+  private usingTip = false
   private draft?: Preview
   private book: Notebook
   constructor(sheet: HTMLCanvasElement, live: HTMLCanvasElement, book: Notebook) {
@@ -157,10 +167,25 @@ export class Sheet {
     )
       return false
     this.draft = undefined
+    this.tip?.canvas.remove()
+    this.tip = undefined
+    this.tipX = this.tipY = 0
+    this.usingTip = false
     this.scale = scale
     for (const { canvas } of [this.sheet, this.live]) {
       canvas.width = width
       canvas.height = height
+    }
+    // On Retina screens a full-screen overlay can require a multi-megabyte
+    // upload on every move. Keep the common case within one small surface.
+    if (width * height > 4 * SIDE * SIDE) {
+      const tip = document.createElement('canvas')
+      tip.id = 'tip'
+      tip.setAttribute('aria-hidden', 'true')
+      tip.width = tip.height = SIDE
+      tip.style.width = tip.style.height = SIDE / scale + 'px'
+      this.tip = tip.getContext('2d') ?? undefined
+      if (this.tip) this.live.canvas.before(tip)
     }
     return true
   }
@@ -216,6 +241,7 @@ export class Sheet {
   }
   draw(c: Camera, style: Paper, omitted: Set<Stroke>) {
     if (this.draft) {
+      this.clearTip()
       this.live.clearRect(0, 0, this.live.canvas.width, this.live.canvas.height)
       this.draft = undefined
     }
@@ -238,16 +264,74 @@ export class Sheet {
       }
     }
   }
+  private paintPaper(c: Camera, ink: Ink, path: Path2D) {
+    const z = this.scale * c.zoom
+    this.sheet.setTransform(z, 0, 0, z, -z * c.x, -z * c.y)
+    paint(this.sheet, ink, path)
+    this.sheet.resetTransform()
+  }
+  private clearTip() {
+    if (!this.usingTip) return false
+    this.tip!.clearRect(0, 0, SIDE, SIDE)
+    this.usingTip = false
+    return true
+  }
+  private positionTip(c: Camera, box: BBox) {
+    if (!this.tip) return
+    const { x, y, w, h } = pixels(box, c, this.scale * c.zoom)
+    if (w > SIDE || h > SIDE) return
+    if (x < this.tipX || y < this.tipY || x + w > this.tipX + SIDE || y + h > this.tipY + SIDE) {
+      this.tipX = x - Math.floor((SIDE - w) / 2)
+      this.tipY = y - Math.floor((SIDE - h) / 2)
+      this.tip.canvas.style.transform = `translate3d(${this.tipX / this.scale}px, ${this.tipY / this.scale}px, 0)`
+    }
+    this.usingTip = true
+    return this.tip
+  }
+  private previewPen(c: Camera, ink: Ink) {
+    // Keep only the changing tip on the overlay. Finished opaque sections can
+    // land directly on paper, even when the pen loops over the same location.
+    // The sample shared with the next section must be past the smoothing window.
+    const z = this.scale * c.zoom
+    let start = 1 + (this.draft?.settledThrough ?? 0)
+    while (start + PEN_CHUNK + SMOOTHING_WINDOW < ink.points.length) {
+      this.paintPaper(c, ink, outline(ink, start, start + PEN_CHUNK))
+      start += PEN_CHUNK
+    }
+    if (this.draft && !this.clearTip()) {
+      const { x, y, w, h } = pixels(this.draft.tail, c, z)
+      this.live.clearRect(x, y, w, h)
+    }
+    const tail = tipBox(ink, start)
+    this.draft = {
+      points: ink.points,
+      prediction: ink.prediction,
+      count: ink.points.length,
+      settledThrough: start - 1,
+      box: tail,
+      tail,
+      fixed: [],
+    }
+    const context = this.positionTip(c, tail) ?? this.live
+    const dx = this.usingTip ? this.tipX : 0,
+      dy = this.usingTip ? this.tipY : 0
+    context.setTransform(z, 0, 0, z, -z * c.x - dx, -z * c.y - dy)
+    paint(context, ink, outline(ink, start))
+    context.resetTransform()
+  }
   preview(c: Camera, ink?: Ink) {
     const ctx = this.live,
       z = this.scale * c.zoom
     if (this.draft && this.draft.points !== ink?.points) {
       const { x, y, w, h } = pixels(this.draft.box, c, z)
-      ctx.clearRect(x, y, w, h)
+      if (!this.clearTip()) ctx.clearRect(x, y, w, h)
       this.draft = undefined
     }
     if (!ink?.points.length) return
     if (this.draft?.count === ink.points.length && this.draft.prediction === ink.prediction) return
+    // A finger stroke may be cancelled by a pinch. A translucent nib must
+    // composite as a single shape, including at a self-intersection.
+    if (ink.stylus && ink.pen === 'pen') return this.previewPen(c, ink)
     const { points, width } = ink
     const fixed = this.draft?.fixed ?? []
     let start = 1 + fixed.length * CHUNK
@@ -263,6 +347,7 @@ export class Sheet {
       points,
       prediction: ink.prediction,
       count: points.length,
+      settledThrough: 0,
       box: this.draft ? union(this.draft.box, added) : added,
       tail: tipBox(ink, start),
       fixed,
@@ -288,16 +373,18 @@ export class Sheet {
     ctx.restore()
   }
   append(c: Camera, stroke: Stroke) {
-    // Reuse finished curves, including for the next tile rebuild. Copying
-    // the live canvas here can force a full-resolution snapshot on WebKit.
-    const fixed = this.draft?.points === stroke.points ? this.draft.fixed : []
-    const path = outline(stroke, 1 + fixed.length * CHUNK)
-    for (const part of fixed) path.addPath(part.path)
-    this.paths.set(stroke, path)
-    const z = this.scale * c.zoom
-    this.sheet.setTransform(z, 0, 0, z, -z * c.x, -z * c.y)
-    paint(this.sheet, stroke, path)
-    this.sheet.resetTransform()
+    const draft = this.draft?.points === stroke.points ? this.draft : undefined
+    if (draft?.settledThrough) {
+      // Predictions stay on the transparent layer. Index the whole stroke,
+      // but paint only the remaining real samples on lift.
+      this.paintPaper(c, stroke, outline(stroke, draft.settledThrough + 1))
+    } else {
+      const fixed = draft?.fixed ?? []
+      const path = outline(stroke, 1 + fixed.length * CHUNK)
+      for (const part of fixed) path.addPath(part.path)
+      this.paths.set(stroke, path)
+      this.paintPaper(c, stroke, path)
+    }
     this.preview(c)
     // Keep populated tiles for navigation. Only replay the additions on use.
     for (const tile of this.cache.values()) {

@@ -4,7 +4,23 @@
 
 Run `npm run build:web` and `npm run bench:ink` after installing the Playwright browsers. The script runs the built editor in fresh, local browser profiles. To compare against an earlier build, set `BENCH_DIST` to its absolute output directory.
 
-The test starts with 1,024 small strokes on a 1,024 × 768 viewport at 2× pixel density. It draws 72 short strokes across tile boundaries, discards 12 warm-ups, then traces a continuous 600-move stroke at four samples per frame. Both builds saved all 1,097 strokes.
+The test starts with 1,024 small strokes on a 1,024 × 768 viewport at 2× pixel density. It draws 72 short strokes across tile boundaries, discards 12 warm-ups, then traces a continuous 600-move stroke at four samples per frame. Four further strokes each revisit the same small area for 135 frames. Both builds saved all 1,101 strokes.
+
+### Repeated strokes and pauses
+
+The following headless Linux runs compare `d7ba3b1` with the smaller pen preview and incremental rendering of opaque ink. The 95th percentile describes slower frames. The maximum retains occasional stalls that the percentile misses. Intervals are in milliseconds.
+
+| Test | WebKit 27.2 before, p95 / max | WebKit after | Chromium 158 before, p95 / max | Chromium after |
+| --- | ---: | ---: | ---: | ---: |
+| Short pen lifts, 60 samples | 22 / 79 | 17 / 21 | 16.7 / 33.4 | 16.8 / 16.8 |
+| Last 60 frames of the long stroke | 17 / 38 | 19 / 44 | 16.7 / 16.8 | 16.8 / 33.3 |
+| Repeated crossings, 540 frames | 20 / 37 | 17 / 65 | 16.8 / 66.7 | 16.7 / 49.9 |
+
+These are single runs. WebKit's short-stroke results improved, while long strokes still showed occasional slow frames. Physical Pencil latency needs an iPad test.
+
+### Earlier comparison
+
+The earlier workload ended before the four repeated crossings. Both builds saved all 1,097 strokes.
 
 | Metric in ms, median / p95 | WebKit 27.2 before | WebKit after | Chromium 158 before | Chromium after |
 | --- | ---: | ---: | ---: | ---: |

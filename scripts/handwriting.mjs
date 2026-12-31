@@ -111,6 +111,32 @@ try {
         }
         emit('up', 888, 590 + 18 * Math.sin(120), 0)
         await frame()
+        // Repeated crossings keep the same small area under the tip. This
+        // catches work that grows with the length of a tightly looped stroke.
+        const loopFrames = [],
+          loopLifts = []
+        for (let i = 0; i < 4; i++) {
+          const x = 340 + 70 * i
+          emit('down', x, 358, 0.45)
+          let previous = await frame()
+          for (let f = 0; f < 135; f++) {
+            for (let j = 1; j <= 4; j++) {
+              const k = 4 * f + j
+              emit(
+                'move',
+                x + Math.sin(k / 7) * 24,
+                358 + Math.sin((2 * k) / 7) * 19,
+                0.46 + 0.15 * Math.sin(k / 6),
+              )
+            }
+            const time = await frame()
+            loopFrames.push(time - previous)
+            previous = time
+          }
+          emit('up', x + Math.sin(540 / 7) * 24, 358 + Math.sin(1080 / 7) * 19, 0)
+          const lifted = await frame()
+          loopLifts.push(Math.max(lifted - previous, (await frame()) - lifted))
+        }
         const stats = (arr) => {
           arr.sort((a, b) => a - b)
           const q = (f) => +arr[Math.ceil(arr.length * f) - 1].toFixed(2)
@@ -122,10 +148,12 @@ try {
           liftFrameMs: stats(gaps.slice(12)),
           lateMoveWorkMs: stats(longMoves.slice(-60)),
           lateMoveFrameMs: stats(moveGaps.slice(-60)),
+          loopFrameMs: stats(loopFrames),
+          loopLiftFrameMs: stats(loopLifts),
         }
       })
       if (errors.length) throw errors[0]
-      if (results.saved !== 1097) throw Error('Some strokes did not persist')
+      if (results.saved !== 1101) throw Error('Some strokes did not persist')
       console.log(engine.name(), browser.version(), results)
     } finally {
       await browser.close()

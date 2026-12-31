@@ -174,7 +174,7 @@ export function attachInput(opts: Options) {
     if (!g) return
     clearTimeout(predictionTimer)
     active = undefined
-    rubber.hidden = true
+    if (g.tool === 'eraser') rubber.hidden = true
     if (g.kind === 'pen') ignoreTouchUntil = performance.now() + 280
     if (g.tool === 'eraser') {
       const remove = [...omitted]
@@ -349,6 +349,7 @@ export function attachInput(opts: Options) {
             colour: active.colour,
             width: active.width,
             prediction: active.prediction,
+            stylus: active.kind === 'pen',
           }
         : undefined
     },

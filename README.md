@@ -12,6 +12,8 @@ Open a single, infinite sheet and start writing. The pen is ready on launch. The
 
 On iPad, open the deployed URL in Safari, use **Share → Add to Home Screen**, then open the icon once while online. The web build caches the writing screen for subsequent offline launches. Use the same icon and URL each time.
 
+Open **…** to see the build number and reload the app. When a new release is ready, **Reload** changes to **Load update**. The app waits for you to choose when to reload, so it never interrupts writing. Reloading starts a new undo history.
+
 ### Where your notes live
 
 Strokes are stored in IndexedDB on this device. The paper, tool preferences and last view are local too. There is no remote copy or synchronisation. Browser tabs, Home Screen installs, native apps and different deployment URLs can have separate storage. Use a single editing window. Clearing site data or uninstalling can remove your notes. Export important work before changing devices. PNG exports are flattened images, limited to 4,096 pixels on the longest side.
@@ -25,11 +27,11 @@ npm ci
 npm run dev
 ```
 
-Vite serves the editor at `http://localhost:1420`. It uses TypeScript, two Canvas 2D layers and an RBush index. Each stroke has one identity, even when it crosses multiple 512-pixel tiles. The renderer keeps up to 48 raster tiles.
+Vite serves the editor at `http://localhost:1420`. It uses TypeScript, Canvas 2D and an RBush index. Each stroke has one identity, even when it crosses multiple 512-pixel tiles. The renderer keeps up to 48 raster tiles.
 
 The transparent layer draws new samples during each pen event. It reuses finished sections and repaints just the area near the tip. The last three interior samples receive light position and pressure smoothing. Where available, the browser's first predicted pen sample can extend the preview by up to 6 screen pixels. Predictions never enter the saved stroke.
 
-Lifting the pen adds the real stroke directly to the paper. Cached tiles apply new ink when next displayed. Erasing and undo invalidate affected tiles so the renderer can restore the original stacking order.
+The opaque pen paints finished sections directly onto the paper in batches of 24 samples. Large screens use a moving 512 × 512 pixel canvas for the tip. Wider movements fall back to the full overlay. Translucent ink and finger input stay on the overlay until release so overlapping highlighter strokes retain their opacity and a pinch can cancel a finger mark. Cached tiles apply new ink when next displayed. Erasing and undo invalidate affected tiles to restore the stacking order.
 
 The working set currently includes the full stroke model in memory. Tiling bounds the raster cache, not the size of the document. The undo history holds the last 100 operations in this session.
 
@@ -41,6 +43,8 @@ npm run preview
 ```
 
 Vercel uses the repository root, `npm ci --include=dev`, `npm run build:web` and the `dist` directory. No API keys, remote database or native toolchain are required. The writing page is at `/` and the independent renderer comparison is at `/benchmark/`. The benchmark dependencies are excluded from the notebook page and its offline cache.
+
+Online navigations fetch fresh HTML. Vercel serves the page and service worker with `no-store`, while Vite gives changed JavaScript and CSS new filenames. The build hashes the deployment identifier and app files into a separate offline cache name. A new worker replaces the previous cache only after the new files download successfully. The `/latest` alias bypasses the old cache-first worker for the first upgrade on the same origin. Site data includes locally stored notes, so avoid clearing it to update the app.
 
 ### Tauri 2
 

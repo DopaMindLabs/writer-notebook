@@ -321,3 +321,84 @@ test('a looping highlighter stays translucent across chunks, cached tiles and un
   await page.locator('#redo').tap()
   await expect.poll(() => blue(451)).toBe(initial)
 })
+
+test('online launches bypass stale offline HTML and keep the writing', async ({ page }) => {
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller)
+  await line(page)
+  await page.locator('#more').tap()
+  await expect(page.locator('#status')).toHaveText('Saved on this device')
+  const build = await page.locator('#build').getAttribute('data-version')
+  expect(build).toMatch(/^[a-f0-9]{16}$/)
+  await expect(page.locator('#build')).toHaveText('Build ' + build!.slice(0, 8))
+  // Deliberately stale shell in this isolated test profile. The release on
+  // the server must win, including on the very first controlled navigation.
+  await page.evaluate(async (version) => {
+    const cache = await caches.open('notebook-' + version)
+    await cache.put(
+      '/index.html',
+      new Response('stale', { headers: { 'Content-Type': 'text/html' } }),
+    )
+  }, build)
+  await Promise.all([page.waitForEvent('load'), page.locator('#reload').tap()])
+  await expect(page.locator('#menu')).toBeHidden()
+  await expect.poll(() => inkAt(page)).toBe(true)
+  await expect(page.locator('#build')).toHaveAttribute('data-version', build!)
+  await page.goto('/latest')
+  await expect.poll(() => inkAt(page)).toBe(true)
+})
+
+test.describe('high density pen input', () => {
+  test.use({ deviceScaleFactor: 2 })
+  test('the tip follows the pen across boundaries and one undo removes the whole stroke', async ({
+    page,
+  }) => {
+    const check = await page.evaluate(() => {
+      const input = document.querySelector<HTMLCanvasElement>('#ink')!
+      const tip = document.querySelector<HTMLCanvasElement>('#tip')!
+      const paper = document.querySelector<HTMLCanvasElement>('#paper')!
+      const send = (type: string, x: number) =>
+        input.dispatchEvent(
+          new PointerEvent('pointer' + type, {
+            pointerId: 31,
+            pointerType: 'pen',
+            clientX: x,
+            clientY: 300,
+            pressure: 0.6,
+          }),
+        )
+      const at = (canvas: HTMLCanvasElement, x: number) => {
+        const rect = canvas.getBoundingClientRect()
+        return canvas
+          .getContext('2d')!
+          .getImageData((x - rect.left) * 2, (300 - rect.top) * 2, 1, 1).data
+      }
+      send('down', 210)
+      const first = at(tip, 210)[3]
+      for (let x = 212; x <= 710; x += 2) send('move', x)
+      const moving = [at(paper, 350)[0], at(tip, 709)[3]]
+      // Exceed the small preview and switch back to it without a ghost.
+      send('move', 100)
+      const wide = at(input, 450)[3]
+      for (let x = 102; x <= 220; x += 2) send('move', x)
+      const small = [at(input, 450)[3], at(tip, 219)[3]]
+      send('up', 220)
+      return { first, moving, wide, small, cleared: at(tip, 219)[3] }
+    })
+    expect(check.first).toBeGreaterThan(180)
+    expect(check.moving[0]).toBeLessThan(150)
+    expect(check.moving[1]).toBeGreaterThan(180)
+    expect(check.wide).toBeGreaterThan(180)
+    expect(check.small[0]).toBe(0)
+    expect(check.small[1]).toBeGreaterThan(180)
+    expect(check.cleared).toBe(0)
+    await page.locator('#undo').tap()
+    await expect.poll(() => inkAt(page, 700, 600)).toBe(false)
+    await expect(page.locator('#undo')).toBeDisabled()
+    await page.locator('#redo').tap()
+    await expect.poll(() => inkAt(page, 700, 600)).toBe(true)
+    await page.locator('#more').tap()
+    await expect(page.locator('#status')).toHaveText('Saved on this device')
+    await page.reload()
+    await expect.poll(() => inkAt(page, 700, 600)).toBe(true)
+  })
+})

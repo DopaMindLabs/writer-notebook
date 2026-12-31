@@ -166,11 +166,21 @@ function refresh(redraw = true) {
   })
 }
 function updateButtons() {
-  button('undo').disabled = !book.canUndo
-  button('redo').disabled = !book.canRedo
-  button('clear').disabled = button('export').disabled = !Number.isFinite(book.index.toJSON().minX)
+  const empty = !Number.isFinite(book.index.toJSON().minX)
+  function disable(id: string, value: boolean) {
+    const b = button(id)
+    if (b.disabled !== value) b.disabled = value
+  }
+  disable('undo', !book.canUndo)
+  disable('redo', !book.canRedo)
+  disable('clear', empty)
+  disable('export', empty)
 }
 let pending = 0
+function showSaveStatus() {
+  if (!menu.hidden && !failed)
+    el('status').textContent = pending ? 'Saving…' : 'Saved on this device'
+}
 function commit(change?: Change, freshInk?: Stroke) {
   if (!change) return
   // A new topmost stroke can be composited in place. Edits which change
@@ -183,12 +193,12 @@ function commit(change?: Change, freshInk?: Stroke) {
   }
   if (db) {
     pending++
-    if (!failed) el('status').textContent = 'Saving…'
+    if (pending === 1) showSaveStatus()
     save(db, change)
       .catch(failedSave)
       .finally(() => {
         pending--
-        if (!pending && !failed) el('status').textContent = 'Saved on this device'
+        if (!pending) showSaveStatus()
       })
   }
   updateButtons()
@@ -209,6 +219,7 @@ function toggle(panel: HTMLElement, trigger: HTMLElement) {
     panel.hidden = false
     trigger.setAttribute('aria-expanded', 'true')
     if (panel === palette) updatePalette()
+    if (panel === menu) showSaveStatus()
   }
 }
 
@@ -443,7 +454,35 @@ if (
   location.hostname !== 'tauri.localhost' &&
   'serviceWorker' in navigator
 ) {
-  navigator.serviceWorker.register('/sw.js').catch(() => {
-    el('status').textContent = 'Offline mode unavailable'
+  const workers = navigator.serviceWorker
+  const build = el('build')
+  const reload = button('reload')
+  build.textContent = 'Build ' + build.dataset.version!.slice(0, 8)
+  el('release').hidden = false
+  reload.onclick = () => {
+    if (failed || pending || input.busy) {
+      if (!failed) notice('Finish writing and wait for the save to complete.')
+      return
+    }
+    location.reload()
+  }
+  // Home Screen apps can resume the same document. Offer an update without
+  // interrupting a stroke, discarding undo history or reloading a failed save.
+  workers.addEventListener('message', (e) => {
+    if (e.data?.type === 'release' && e.data.version !== build.dataset.version) {
+      reload.textContent = 'Load update'
+    }
   })
+  workers
+    .register('/sw.js', { updateViaCache: 'none' })
+    .then((registration) => {
+      const check = () => {
+        if (!document.hidden && navigator.onLine) registration.update().catch(() => {})
+      }
+      document.addEventListener('visibilitychange', check)
+      window.addEventListener('online', check)
+    })
+    .catch(() => {
+      if (!failed && navigator.onLine) notice('Offline mode unavailable')
+    })
 }

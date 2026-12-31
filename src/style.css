@@ -44,6 +44,11 @@ canvas,
   inset: 0;
   touch-action: none;
 }
+#tip {
+  inset: 0 auto auto 0;
+  pointer-events: none;
+  will-change: transform;
+}
 #ink {
   cursor: crosshair;
 }
@@ -331,6 +336,21 @@ label {
   margin: 10px 0 0 0;
   color: #6b6b64;
   font-size: 12px;
+}
+#release {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: -10px;
+  color: #6b6b64;
+  font-size: 12px;
+}
+#reload {
+  min-height: 36px;
+  padding: 0 8px;
+  margin-right: -8px;
+  color: var(--ink);
+  font-weight: 500;
 }
 #zoom-hint,
 #message {

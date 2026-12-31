@@ -16,8 +16,11 @@
       <a href="/latest" aria-label="Back to notebook" title="Back to notebook">
         <i data-lucide="arrow-left"></i><span>Notebook</span>
       </a>
-      <div id="engines" class="switch" role="group" aria-label="Ink renderer">
-        <button data-engine="konva" aria-pressed="true">Konva</button>
+      <div id="engines" class="switch" role="group" aria-label="Ink view">
+        <button data-engine="smooth" aria-pressed="true" title="Konva with curve smoothing">
+          Smooth
+        </button>
+        <button data-engine="konva" aria-pressed="false">Konva</button>
         <button data-engine="canvas" aria-pressed="false">Canvas 2D</button>
       </div>
       <div id="tools" class="bar" role="group" aria-label="Writing tools">
@@ -37,7 +40,7 @@
     </header>
     <div id="guide">
       <svg viewBox="0 -53 130 82" aria-hidden="true"><path /></svg>
-      <p>Write a word, then switch views.</p>
+      <p>Write once, then compare the curves.</p>
     </div>
     <footer>
       <div class="switch" role="group" aria-label="Zoom presets">

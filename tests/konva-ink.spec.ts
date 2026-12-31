@@ -36,6 +36,7 @@ test('Konva draws the live pen and tap dots, with shared undo and erasing across
 }) => {
   await page.goto(trial)
   await page.waitForSelector('body[data-ready]')
+  await page.locator('[data-engine=konva]').tap()
   await expect(page.locator('[data-engine=konva]')).toHaveAttribute('aria-pressed', 'true')
   await expect(page.locator('.konvajs-content canvas')).toHaveCount(2)
   await pen(page, 'down', 220, 250)
@@ -111,7 +112,7 @@ test('the same curve survives a 64x pinch and switching between renderers', asyn
     touch('end', 0)
   })
   const max = page.getByRole('button', { name: '800%' })
-  for (const name of ['Konva', 'Canvas 2D', 'Konva']) {
+  for (const name of ['Smooth', 'Konva', 'Canvas 2D', 'Konva', 'Smooth']) {
     await page.getByRole('button', { name, exact: true }).tap()
     await expect(max).toHaveAttribute('aria-pressed', 'true')
     for (const [x, y] of [
@@ -127,7 +128,7 @@ test('the same curve survives a 64x pinch and switching between renderers', asyn
   expect(await inkAt(page, 512, 384)).toBe(true)
 })
 
-test('overlapping pen batches match a single pass in both views after zooming in', async ({
+test('overlapping pen batches match a single pass in every view after zooming in', async ({
   page,
 }) => {
   await page.goto(trial)
@@ -175,10 +176,12 @@ test('overlapping pen batches match a single pass in both views after zooming in
     const matches: Record<string, boolean> = {}
     for (const replay of [false, true]) {
       click('[data-zoom="0.125"]')
+      // The second pass starts in Canvas. First request the fitted curve
+      // after zooming, so this also checks the stored capture scale.
       draw(replay)
       click('[data-zoom="1"]')
       await frame()
-      for (const engine of ['konva', 'canvas']) {
+      for (const engine of ['smooth', 'konva', 'canvas']) {
         const data = pixels(engine)
         if (!replay) {
           const centre = 4 * (448 * 1648 + 824)
@@ -195,5 +198,62 @@ test('overlapping pen batches match a single pass in both views after zooming in
     return matches
   })
   await expect(page.locator('#samples')).toHaveText('Last stroke · 33 points · 28 repeats skipped')
-  expect(results).toEqual({ konva: true, canvas: true })
+  expect(results).toEqual({ smooth: true, konva: true, canvas: true })
+})
+
+test('Smooth keeps the live stroke stable on lift and erases the visible curve', async ({
+  page,
+}) => {
+  await page.goto(trial)
+  await page.waitForSelector('body[data-ready]')
+  const smooth = page.locator('[data-engine=smooth]')
+  await expect(smooth).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('button', { name: '12.5%' }).tap()
+  const stable = await page.evaluate(() => {
+    const canvas = document.querySelector('#ink')!
+    const send = (type: string, i: number) =>
+      canvas.dispatchEvent(
+        new PointerEvent('pointer' + type, {
+          pointerType: 'pen',
+          pointerId: 7,
+          buttons: type === 'up' ? 0 : 1,
+          pressure: type === 'up' ? 0 : 0.6,
+          clientX: 512 + i,
+          clientY: 384 + Math.abs(i % 2),
+        }),
+      )
+    const pixels = (i: number) =>
+      document
+        .querySelectorAll<HTMLCanvasElement>('#surface canvas')
+        [i].getContext('2d')!
+        .getImageData(940, 760, 168, 16).data
+    send('down', -34)
+    for (let i = -33; i <= 34; i++) send('move', i)
+    const preview = pixels(1)
+    send('up', 34)
+    const committed = pixels(0)
+    return preview.some((v) => v > 0) && preview.every((v, i) => v === committed[i])
+  })
+  expect(stable).toBe(true)
+  await expect(page.locator('#samples')).toContainText('69 points')
+  await page.getByRole('button', { name: '800%' }).tap()
+  // The fit runs midway between the two rows. At 64x scale each raw
+  // sample is 32 CSS pixels above or below the fitted centreline.
+  expect(await inkAt(page, 512, 416)).toBe(true)
+  expect(await inkAt(page, 512, 384)).toBe(false)
+  const original = page.locator('[data-engine=konva]')
+  await original.tap()
+  expect(await inkAt(page, 512, 384)).toBe(true)
+  expect(await inkAt(page, 512, 416)).toBe(false)
+  await smooth.tap()
+  expect(await inkAt(page, 512, 416)).toBe(true)
+  await page.locator('#erase').tap()
+  await pen(page, 'down', 512, 416)
+  await pen(page, 'up', 512, 416)
+  await expect.poll(() => inkAt(page, 512, 416)).toBe(false)
+  await original.tap()
+  await page.locator('#undo').tap()
+  await expect.poll(() => inkAt(page, 512, 384)).toBe(true)
+  await smooth.tap()
+  expect(await inkAt(page, 512, 416)).toBe(true)
 })

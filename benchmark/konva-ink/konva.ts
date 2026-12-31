@@ -3,6 +3,7 @@ import { Circle } from 'konva/lib/shapes/Circle'
 import { Line } from 'konva/lib/shapes/Line'
 import type { Camera, Notebook, Sample, Stroke } from '../../src/ink.ts'
 import type { Sheet } from '../../src/render.ts'
+import { smoothCurve } from './curve.ts'
 
 type Ink = NonNullable<Parameters<Sheet['preview']>[1]>
 
@@ -14,16 +15,17 @@ function coordinates(points: Sample[], prediction?: Sample) {
 }
 
 // A single tap needs its own dot. A zero-length line can be skipped.
-function mark(ink: Ink) {
+function mark(ink: Ink, curve?: number[]) {
   if (ink.points.length === 1 && !ink.prediction) {
     const { x, y } = ink.points[0]
     return new Circle({ x, y, radius: ink.width / 2, fill: ink.colour, listening: false })
   }
   return new Line({
-    points: coordinates(ink.points, ink.prediction),
+    points: curve ?? coordinates(ink.points, ink.prediction),
     stroke: ink.colour,
     strokeWidth: ink.width,
-    tension: 0.35,
+    bezier: !!curve,
+    tension: curve ? 0 : 0.35,
     lineCap: 'round',
     lineJoin: 'round',
     listening: false,
@@ -31,7 +33,12 @@ function mark(ink: Ink) {
   })
 }
 
-export function konvaSurface(container: HTMLDivElement, book: Notebook, camera: Camera) {
+export function konvaSurface(
+  container: HTMLDivElement,
+  book: Notebook,
+  camera: Camera,
+  curveFor?: (stroke: Stroke) => number[],
+) {
   // The notebook's input handler owns pen capture and multi-touch. Avoid
   // a second event stream, hit testing and a scheduled draw on every move.
   Konva.autoDrawEnabled = false
@@ -55,10 +62,16 @@ export function konvaSurface(container: HTMLDivElement, book: Notebook, camera: 
       draft = undefined
       live.clear()
     } else {
-      if (draft instanceof Line) draft.points(coordinates(ink.points, ink.prediction))
+      const curve = curveFor && smoothCurve(ink.points, camera.zoom)
+      if (curve && ink.prediction) {
+        // Only extend the tip. Predictions never influence a measured bend.
+        const { x, y } = ink.prediction
+        curve.push(curve.at(-2)!, curve.at(-1)!, x, y, x, y)
+      }
+      if (draft instanceof Line) draft.points(curve ?? coordinates(ink.points, ink.prediction))
       else {
         draft?.destroy()
-        draft = mark(ink)
+        draft = mark(ink, curve)
         live.add(draft)
       }
       live.drawScene()
@@ -73,7 +86,7 @@ export function konvaSurface(container: HTMLDivElement, book: Notebook, camera: 
     },
     append(stroke: Stroke) {
       preview()
-      const node = mark(stroke)
+      const node = mark(stroke, curveFor?.(stroke))
       lines.set(stroke, node)
       paper.add(node)
       node.drawScene()
@@ -93,7 +106,7 @@ export function konvaSurface(container: HTMLDivElement, book: Notebook, camera: 
         if (omitted.has(stroke)) continue
         let node = lines.get(stroke)
         if (!node) {
-          node = mark(stroke)
+          node = mark(stroke, curveFor?.(stroke))
           lines.set(stroke, node)
         }
         paper.add(node)

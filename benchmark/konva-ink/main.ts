@@ -1,9 +1,18 @@
 import { ArrowLeft, Eraser, Redo2, Trash2, Undo2, createIcons } from 'lucide'
-import { Notebook, world, zoomAt, type Change, type Stroke } from '../../src/ink.ts'
+import {
+  Notebook,
+  bounds,
+  world,
+  zoomAt,
+  type Change,
+  type Stroke,
+  type Sample,
+} from '../../src/ink.ts'
 import { attachInput, type WritingSettings } from '../../src/input.ts'
 import { Sheet } from '../../src/render.ts'
 import { examples } from '../handwriting/trace.ts'
 import { konvaSurface } from './konva.ts'
+import { hitSamples, smoothCurve } from './curve.ts'
 
 createIcons({ icons: { ArrowLeft, Eraser, Redo2, Trash2, Undo2 } })
 const button = (id: string) => document.getElementById(id) as HTMLButtonElement
@@ -18,8 +27,8 @@ guide
   .querySelector('path')!
   .setAttribute('d', examples.logic.strokes.map(([path]) => path).join(' '))
 
-// Both views share one temporary page. Use the same raw coordinates and a
-// constant pen width to isolate the effect of the two curve renderers.
+// Capture once with a constant nib. Changing views must never filter a
+// filtered line or reinterpret a stroke at the current magnification.
 const book = new Notebook()
 const camera = { x: 0, y: 0, zoom: 1 }
 const pen = { colour: '#242421', width: 2.25 }
@@ -51,9 +60,28 @@ function canvasSurface() {
   }
 }
 
-let surface = newSurface('konva')
-function newSurface(name: string) {
-  return name === 'konva' ? konvaSurface(container, book, camera) : canvasSurface()
+type Capture = { raw: Sample[]; zoom: number; curve?: number[]; hits?: Sample[] }
+const captures = new WeakMap<Stroke, Capture>()
+let mode = 'smooth'
+function present(stroke: Stroke) {
+  const source = captures.get(stroke)!
+  if (mode === 'smooth' && !source.curve) {
+    source.curve = smoothCurve(source.raw, source.zoom)
+    source.hits = hitSamples(source.curve)
+  }
+  // Keep the stroke identity for undo. Change only the geometry used to
+  // locate visible ink for erasing and culling.
+  const points = mode === 'smooth' ? source.hits! : source.raw
+  if (stroke.points === points) return
+  book.index.remove(stroke)
+  Object.assign(stroke, { points }, bounds(points, stroke.width))
+  book.index.insert(stroke)
+}
+let surface = newSurface()
+function newSurface() {
+  if (mode === 'canvas') return canvasSurface()
+  const curveFor = (stroke: Stroke) => captures.get(stroke)!.curve!
+  return konvaSurface(container, book, camera, mode === 'smooth' ? curveFor : undefined)
 }
 function invalidate(s: Stroke) {
   surface.invalidate?.(s)
@@ -79,6 +107,8 @@ function refresh(sheet: boolean) {
 }
 function commit(change?: Change, fresh?: Stroke) {
   if (!change) return
+  if (fresh) captures.set(fresh, { raw: fresh.points, zoom: camera.zoom })
+  for (const stroke of change.add) present(stroke)
   if (fresh && !frame) surface.append(fresh)
   else {
     for (const s of change.remove) invalidate(s)
@@ -116,7 +146,9 @@ for (const engine of engines)
     if (engine.getAttribute('aria-pressed') === 'true') return
     input.finish()
     surface.destroy()
-    surface = newSurface(engine.dataset.engine!)
+    mode = engine.dataset.engine!
+    for (const stroke of book.index.all()) present(stroke)
+    surface = newSurface()
     for (const b of engines) b.setAttribute('aria-pressed', String(b === engine))
     resize()
   }
@@ -134,7 +166,9 @@ for (const preset of presets)
       const end = world(camera, { x: innerWidth, y: innerHeight })
       const box = { minX: camera.x, minY: camera.y, maxX: end.x, maxY: end.y }
       for (const stroke of book.index.search(box)) {
-        for (const p of stroke.points) {
+        // Keep the zoom anchor identical across views. A fractional shift
+        // changes how the reference Canvas tiles line up on the pixel grid.
+        for (const p of captures.get(stroke)!.raw) {
           if (p.x < box.minX || p.x > box.maxX || p.y < box.minY || p.y > box.maxY) continue
           const d = (p.x - anchor.x) ** 2 + (p.y - anchor.y) ** 2
           if (d < best) {

@@ -14,11 +14,15 @@ On iPad, open the deployed URL in Safari, use **Share → Add to Home Screen**, 
 
 Open **…** to see the build number and reload the app. When a new release is ready, **Reload** changes to **Load update**. The app waits for you to choose when to reload, so it never interrupts writing. Reloading starts a new undo history.
 
-### Compare Konva and Canvas 2D
+### Compare ink on iPad
 
-Open the [ink comparison](https://writer-notebook.vercel.app/benchmark/konva-ink/). Write once, pinch to zoom and switch views to compare the same strokes. The 12.5%, 100% and 800% buttons let you jump between scales. When zooming in, the button centres on the nearest visible ink. Undo, redo, the eraser and clear work across both views.
+Open the [practice sheet](https://writer-notebook.vercel.app/benchmark/konva-ink/), tap **12.5%**, write a loop and pinch to enlarge it. Switch between views to compare the same stroke at the same zoom. The **100%** and **800%** presets centre on the nearest visible recorded point.
 
-The practice sheet starts in Konva. It keeps strokes in memory until you reload or leave and never opens the notebook database. Both views use a fixed 2.25-unit pen and skip the notebook's extra smoothing, so they receive the same positions. Konva draws a line with tension 0.35 and round joins. The Canvas 2D view uses the notebook's quadratic outlines and tiled renderer. The regular notebook keeps its pressure response and smoothing.
+- **Smooth** starts selected. Konva draws cubic curves fitted to the pen positions at the original writing scale. The fit follows tight bends more closely and keeps the first and last points fixed. A prediction can extend the live tip but never changes the fitted stroke.
+- **Konva** shows the original line through the measured points with tension 0.35 and round joins.
+- **Canvas 2D** shows the notebook's quadratic outlines and tiled renderer.
+
+All three views share a fixed 2.25-unit pen, undo, redo, eraser and clear. The sheet keeps the original samples in memory until you reload or leave. It never opens the notebook database. The regular notebook keeps its pressure response and smoothing.
 
 ### Check missed Pencil strokes
 

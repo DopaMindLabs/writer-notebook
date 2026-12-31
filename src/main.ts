@@ -1,3 +1,4 @@
+import { createZoomControls } from '@dopamindlabs/drawing-controls/zoom'
 import {
   Board,
   createDrawing,
@@ -22,6 +23,7 @@ import {
   queueSave,
   toast,
   closePanels,
+  pickingColour,
   type Tool,
 } from './tools.ts'
 
@@ -70,10 +72,6 @@ function onChange(change: Edit) {
   }
   buttons()
 }
-setupTools(
-  () => controls.unselect(),
-  () => input.setPaper(prefs.paper),
-)
 const controls = objects({
   board,
   images,
@@ -103,8 +101,7 @@ function boot() {
       paper: prefs.paper,
       onChange,
       onRender(view, previewing) {
-        const percent = view.zoom === 0.125 ? '12.5' : Math.round(view.zoom * 100)
-        btn('actual').textContent = percent + '%'
+        if (zoomControls.value !== view.zoom) zoomControls.setValue(view.zoom)
         if (!previewing) controls.show()
       },
       onEraser(point, diameter) {
@@ -130,7 +127,7 @@ function boot() {
           controls.finishEditor()
           return false
         }
-        const picking = !el('palette').hidden
+        const picking = pickingColour()
         if (closePanels() && !picking && e.pointerType !== 'pen') return false
         const pen = e.pointerType === 'pen'
         if (pen && prefs.auto && prefs.finger) {
@@ -148,17 +145,13 @@ function boot() {
         if (tool === 'eraser' || (pen && (e.button === 5 || e.buttons & 32)))
           return { tool: 'eraser', width: prefs.brushes.eraser.width }
         if (tool === 'select') return controls.selectGesture(e)
-        return {
-          tool,
-          ...prefs.brushes[tool],
-          pressure: prefs.pressure,
-          snap: prefs.snap,
-          fill: prefs.fill,
-        }
+        // Use the active tool configured through the public engine API.
+        return undefined
       },
       onNavigate: closePanels,
       onViewEnd: queueSave,
     })
+    setupTools(input, controls.actions, controls.unselect)
     ready()
   } catch (e) {
     console.error(e)
@@ -192,10 +185,9 @@ function zoom(factor: number) {
   input.zoomTo(factor)
   remember()
 }
-btn('actual').onclick = () => zoom(1)
-btn('in').onclick = () => zoom(camera.zoom * Math.SQRT2)
-btn('out').onclick = () => zoom(camera.zoom / Math.SQRT2)
-btn('fit').onclick = () => {
+const zoomControls = createZoomControls({ value: camera.zoom, onChange: zoom, onFit: fitBoard })
+zoomControls.mount(el('zoom'))
+function fitBoard() {
   input.finish()
   const b = board.extent,
     top = el('dock').getBoundingClientRect().bottom + 24
@@ -243,7 +235,8 @@ window.addEventListener('keydown', (e) => {
   if (
     !input ||
     e.target instanceof HTMLTextAreaElement ||
-    e.target instanceof HTMLInputElement ||
+    (e.composedPath()[0] as HTMLElement)?.matches?.('input,select') ||
+    (e.code === 'Space' && (e.composedPath()[0] as HTMLElement)?.matches?.('button')) ||
     input.busy
   )
     return

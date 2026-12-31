@@ -1,5 +1,5 @@
 import { Board, bounds, move, type Card, type Item } from '@dopamindlabs/drawing-engine'
-import { connector, figure, isClosed, isFigureKind } from '@dopamindlabs/drawing-engine'
+import { connector, figure, isClosed, type FigureKind } from '@dopamindlabs/drawing-engine'
 import {
   world,
   box,
@@ -219,8 +219,6 @@ export function objects(host: Host) {
     }
   }
   btn('edit').onclick = () => write(selected[0].kind === 'note', selected[0])
-  btn('text').onclick = () => write(false)
-  btn('note').onclick = () => write(true)
 
   function selectGesture(e: PointerEvent): Gesture {
     const start = world(camera, point(e))
@@ -348,24 +346,20 @@ export function objects(host: Host) {
   }
   // The Insert menu creates a selected object instantly. The drawing
   // palette keeps its tool active for successive drags.
-  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-shape]')) {
-    button.onclick = () => {
-      const kind = button.dataset.shape!
-      if (!isFigureKind(kind)) return
-      const z = camera.zoom,
-        p = world(camera, focus())
-      const halfHeight = isClosed(kind) ? 62 / z : 0
-      const made = figure(
-        kind,
-        { x: p.x - 90 / z, y: p.y - halfHeight },
-        { x: p.x + 90 / z, y: p.y + halfHeight },
-        { ...prefs.brushes[kind], width: prefs.brushes[kind].width / z },
-        prefs.fill,
-        false,
-        z,
-      )
-      if (made) insert({ ...board.id(), ...made })
-    }
+  function insertShape(kind: FigureKind) {
+    const z = camera.zoom,
+      p = world(camera, focus())
+    const halfHeight = isClosed(kind) ? 62 / z : 0
+    const made = figure(
+      kind,
+      { x: p.x - 90 / z, y: p.y - halfHeight },
+      { x: p.x + 90 / z, y: p.y + halfHeight },
+      { ...prefs.brushes[kind], width: prefs.brushes[kind].width / z },
+      prefs.fill,
+      false,
+      z,
+    )
+    if (made) insert({ ...board.id(), ...made })
   }
   async function image(file: File, p?: Point) {
     if (!file.type.startsWith('image/')) return
@@ -402,10 +396,6 @@ export function objects(host: Host) {
       toast('Unable to import that image')
     }
   }
-  btn('photo').onclick = () => {
-    closePanels()
-    field('upload').click()
-  }
   field('upload').onchange = () => {
     const file = field('upload').files?.[0]
     if (file) void image(file)
@@ -426,6 +416,15 @@ export function objects(host: Host) {
     }
   })
   return {
+    actions: {
+      note: () => write(true),
+      text: () => write(false),
+      photo: () => {
+        closePanels()
+        field('upload').click()
+      },
+      shape: insertShape,
+    },
     unselect,
     show,
     selectGesture,

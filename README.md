@@ -31,9 +31,16 @@ Export draws the entire board from the stored objects, including content outside
 
 Production builds cache the app for offline launch. Online navigations request fresh HTML. Content hashes identify scripts and styles. Each Vercel deployment gets a new offline cache, checked against the HTML before activation. **Load update** in the notebook menu reloads when you choose. Updating does not require clearing site data.
 
-## Drawing engine
+## Independent packages
 
-Notebook uses [@dopamindlabs/drawing-engine](packages/drawing-engine/README.md) for all pen input, drawing, camera controls, spatial queries and history. The app supplies the Lucide toolbar, palette editor, selection UI and persistence. Run `npm run pack:engine` to build an installable ES module with types and a standalone example.
+Notebook imports both packages through their public exports. They can be installed separately, and neither depends on the other.
+
+- [@dopamindlabs/drawing-engine](packages/drawing-engine/README.md) handles WebGL rendering, pen input, spatial queries, the camera and history. Build its installable archive with `npm run pack:engine`.
+- [@dopamindlabs/drawing-controls](packages/drawing-controls/README.md) provides the toolbar, colour wheel, palette manager and zoom controls. Each has an individual import. Build its installable archive with `npm run pack:controls`.
+
+Notebook chooses the tools and connects callbacks in [src/tools.ts](src/tools.ts) and [src/main.ts](src/main.ts). The app owns selection, text, images, menus and persistence. [Try the controls on an SVG](https://writer-notebook.vercel.app/controls/index.html) to switch skins and edit colours without loading the drawing engine or accessing your notebook.
+
+## Drawing engine
 
 The following paths are relative to `packages/drawing-engine/` unless stated otherwise.
 
@@ -67,6 +74,8 @@ npx playwright install --with-deps chromium webkit
 npm run test:browser
 npm run bench:ink
 ```
+
+To repeat the 14 behaviour scenarios from `v0.1.0-alpha.1` on a new build, run `npm run test:browser -- tests/board.spec.ts tests/engine.spec.ts`. Both files and the Playwright configuration are unchanged in alpha.2. The full suite also checks the independent controls and brush API in separate specs.
 
 Browser tests read actual WebGL pixels before and after navigation and reload. They cover pressure, missing events, repeated samples, a 64× change in scale, highlighter overlap, object editing, PNG content, offline launch, save failures and graphics recovery.
 

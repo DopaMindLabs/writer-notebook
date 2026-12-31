@@ -16,6 +16,7 @@ import { listen, type Gesture } from './input.js'
 import { Renderer } from './gl/renderer.js'
 
 export type ToolName = 'pen' | 'pencil' | 'marker' | BrushTip | FigureKind | 'hand' | 'eraser'
+export type DrawingEvent = 'tool' | 'edit' | 'dispose'
 export type ToolOptions = {
   tool: ToolName
   colour?: string
@@ -95,6 +96,10 @@ export function createDrawing(canvas: HTMLCanvasElement, options: DrawingOptions
   let paper = options.paper ?? 'blank'
   let active: ToolOptions = { ...options.tool, tool: options.tool?.tool ?? 'pen' }
   brushOf(active)
+  const listeners = new Set<(event: DrawingEvent) => void>()
+  function notify(event: DrawingEvent) {
+    for (const listener of listeners) listener(event)
+  }
   const gl = canvas.getContext('webgl2', {
     alpha: true,
     antialias: false,
@@ -184,6 +189,7 @@ export function createDrawing(canvas: HTMLCanvasElement, options: DrawingOptions
       prepare(change.after)
       redraw()
     }
+    notify('edit')
     options.onChange?.(change)
     return change
   }
@@ -402,6 +408,8 @@ export function createDrawing(canvas: HTMLCanvasElement, options: DrawingOptions
     canvas.style.touchAction = previousTouch
     renderer?.dispose()
     renderer = undefined
+    notify('dispose')
+    listeners.clear()
   }
   try {
     canvas.addEventListener('webglcontextlost', lost)
@@ -416,11 +424,22 @@ export function createDrawing(canvas: HTMLCanvasElement, options: DrawingOptions
     throw error
   }
 
+  function subscribe(listener: (event: DrawingEvent) => void) {
+    if (destroyed) throw new Error('Drawing has been disposed')
+    listeners.add(listener)
+    return () => {
+      listeners.delete(listener)
+    }
+  }
+  function setBrush(patch: Pick<ToolOptions, 'width' | 'colour' | 'opacity' | 'pressure'>) {
+    setTool(active.tool, { ...active, ...patch })
+  }
   function setTool(tool: ToolName, settings: Omit<ToolOptions, 'tool'> = {}) {
     const next = { ...settings, tool }
     brushOf(next)
     input.finish()
     active = next
+    notify('tool')
   }
   function addStroke(samples: readonly Sample[], style: ToolOptions = active) {
     if (!samples.length) return
@@ -472,6 +491,29 @@ export function createDrawing(canvas: HTMLCanvasElement, options: DrawingOptions
   return {
     board,
     camera,
+    get tool(): Readonly<ToolOptions> {
+      return { ...active }
+    },
+    get brush(): Readonly<Brush> {
+      return brushOf(active)
+    },
+    subscribe,
+    on(event: 'toolChanged', listener: (tool: Readonly<ToolOptions>) => void) {
+      if (event !== 'toolChanged') throw new RangeError('Unknown drawing event')
+      return subscribe((name) => {
+        if (name === 'tool') listener({ ...active })
+      })
+    },
+    setBrush,
+    setColour(colour: string) {
+      setBrush({ colour })
+    },
+    setThickness(width: number) {
+      setBrush({ width })
+    },
+    setOpacity(opacity: number) {
+      setBrush({ opacity })
+    },
     setTool,
     addStroke,
     addFigure,

@@ -1,27 +1,31 @@
 {
   "name": "writer-notebook",
   "private": true,
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.2",
   "type": "module",
   "engines": {
     "node": ">=22.13"
   },
   "scripts": {
     "dev": "vite",
-    "build": "npm run build:engine && tsc --noEmit && vite build && node scripts/offline.mjs",
+    "build": "npm run build:packages && tsc --noEmit && vite build && node scripts/offline.mjs && node scripts/ui-example.mjs",
     "preview": "vite preview",
     "tauri": "tauri",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
     "test:browser": "playwright test",
     "bench:ink": "node scripts/stress.mjs",
     "build:engine": "npm run build --workspace @dopamindlabs/drawing-engine",
-    "predev": "npm run build:engine",
-    "pretest": "npm run build:engine",
-    "pack:engine": "npm pack --workspace @dopamindlabs/drawing-engine"
+    "predev": "npm run build:packages",
+    "pretest": "npm run build:packages",
+    "pack:engine": "npm pack --workspace @dopamindlabs/drawing-engine",
+    "build:controls": "npm run build --workspace @dopamindlabs/drawing-controls",
+    "build:packages": "npm run build:engine && npm run build:controls",
+    "pack:controls": "npm pack --workspace @dopamindlabs/drawing-controls"
   },
   "dependencies": {
     "lucide": "1.97.0",
-    "@dopamindlabs/drawing-engine": "0.1.0-alpha.1"
+    "@dopamindlabs/drawing-engine": "0.1.0-alpha.2",
+    "@dopamindlabs/drawing-controls": "0.1.0-alpha.2"
   },
   "devDependencies": {
     "@playwright/test": "1.66.1",

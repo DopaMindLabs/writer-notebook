@@ -1,7 +1,7 @@
 {
   "name": "@dopamindlabs/drawing-engine",
   "description": "Portable WebGL 2 drawing engine for infinite boards",
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.2",
   "type": "module",
   "license": "UNLICENSED",
   "sideEffects": false,

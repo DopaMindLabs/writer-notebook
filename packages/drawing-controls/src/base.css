@@ -1,0 +1,193 @@
+/* Public tokens inherit from the host. Internal names stay in this shadow tree. */
+:host {
+  --ink: var(--drawing-foreground, #282f30);
+  --muted: var(--drawing-muted, #636f6a);
+  --surface: var(--drawing-surface, #fffffe);
+  --field: var(--drawing-field, #f3f5f2);
+  --accent: var(--drawing-accent, #245d50);
+  --soft: var(--drawing-active, #e6f0eb);
+  --edge: var(--drawing-border, #dfe3dd);
+  --hover: var(--drawing-hover, #f0f1ed);
+  --danger: var(--drawing-danger, #b43c30);
+  --cell: var(--drawing-button-size, 42px);
+  --button-radius: var(--drawing-button-radius, 11px);
+  font: var(--drawing-font, 15px/1.35 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
+  color: var(--ink);
+  color-scheme: var(--drawing-scheme, light);
+  display: block;
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  text-align: left;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.bar,
+.panel {
+  border-radius: var(--drawing-radius, 17px);
+  background: var(--surface);
+  box-shadow: var(--drawing-shadow, 0 1px 3px #363c3512, 0 6px 21px #373b3310, 0 0 0 1px #34392b16);
+}
+.panel {
+  width: var(--drawing-panel-width, 318px);
+  padding: 16px;
+  max-width: 100%;
+  max-height: var(--drawing-panel-height, calc(100dvh - 100px));
+  overflow: auto;
+  touch-action: pan-y;
+}
+output {
+  font-size: 12px;
+  color: var(--muted);
+}
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+button {
+  border: none;
+  background: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  min-width: var(--cell);
+  height: var(--cell);
+  border-radius: var(--button-radius);
+  padding: 0;
+  touch-action: manipulation;
+  gap: 8px;
+}
+button:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+@media (hover: hover) {
+  button:hover:not(:disabled) {
+    background: var(--hover);
+  }
+}
+button[aria-pressed='true']:not(:disabled),
+button[aria-expanded='true']:not(:disabled) {
+  background: var(--soft);
+  color: var(--accent);
+}
+button:active:not(:disabled) {
+  background: var(--soft);
+}
+button svg {
+  pointer-events: none;
+}
+.lucide {
+  width: var(--drawing-icon-size, 21px);
+  height: var(--drawing-icon-size, 21px);
+  stroke-width: var(--drawing-icon-stroke, 1.75);
+}
+h2 {
+  font-size: 15px;
+  letter-spacing: -0.22px;
+  font-weight: 600;
+  margin: 0 0 12px;
+}
+label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 14px;
+  height: 42px;
+}
+.paletteRow,
+#nameForm,
+#managePalette {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.paletteRow h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 15px;
+}
+.paletteRow button,
+#nameForm button,
+#managePalette button {
+  min-width: 34px;
+  height: 36px;
+  font-size: 13px;
+  gap: 5px;
+}
+.panel .lucide {
+  width: 18px;
+  height: 18px;
+}
+#doneColour,
+#submitName {
+  color: var(--accent);
+  background: var(--soft);
+  border-radius: 50%;
+}
+#hexLabel,
+#sizeLabel,
+#paletteTitle {
+  border: 1px solid var(--edge);
+  background: var(--field);
+  border-radius: var(--button-radius);
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 36px;
+}
+#sizeLabel {
+  font-size: 12px;
+  color: var(--muted);
+}
+#hex,
+#size,
+#paletteTitle {
+  background: none;
+  border: none;
+  outline: none;
+  font-size: 16px;
+  user-select: text;
+  -webkit-user-select: text;
+  padding: 0;
+  min-width: 0;
+  color: var(--ink);
+  font-family: inherit;
+}
+#hexLabel:focus-within,
+#sizeLabel:focus-within,
+#paletteTitle:focus {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+button {
+  flex-shrink: 0;
+}
+
+:host([data-inline]) {
+  width: 100%;
+}
+:host([data-inline]) .panel {
+  width: 100%;
+  padding: 0;
+  max-height: none;
+  overflow: visible;
+  box-shadow: none;
+  background: none;
+  border-radius: 0;
+}

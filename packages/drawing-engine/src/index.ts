@@ -2,6 +2,7 @@ export {
   createDrawing,
   type Drawing,
   type DrawingOptions,
+  type DrawingEvent,
   type ToolName,
   type ToolOptions,
   type DrawingSnapshot,

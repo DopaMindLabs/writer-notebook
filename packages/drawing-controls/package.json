@@ -1,0 +1,50 @@
+{
+  "name": "@dopamindlabs/drawing-controls",
+  "version": "0.1.0-alpha.2",
+  "description": "Standalone skinnable toolbar, colour wheel, palette manager and zoom controls",
+  "type": "module",
+  "license": "UNLICENSED",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./toolbar": {
+      "types": "./dist/toolbar.d.ts",
+      "import": "./dist/toolbar.js"
+    },
+    "./colour-wheel": {
+      "types": "./dist/colour-wheel.d.ts",
+      "import": "./dist/colour-wheel.js"
+    },
+    "./palettes": {
+      "types": "./dist/palettes.d.ts",
+      "import": "./dist/palettes.js"
+    },
+    "./zoom": {
+      "types": "./dist/zoom.d.ts",
+      "import": "./dist/zoom.js"
+    },
+    "./ui": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "example.html",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "scripts": {
+    "build": "vite build && tsc -p tsconfig.json",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "typescript": "7.1.2",
+    "vite": "8.4.6",
+    "lucide": "1.97.0"
+  }
+}

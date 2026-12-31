@@ -1,0 +1,91 @@
+#swatches {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  margin: 0 -4px 6px;
+}
+#swatches button {
+  min-width: 0;
+  position: relative;
+}
+#swatches span {
+  width: 27px;
+  height: 27px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #0001 inset;
+}
+#swatches [aria-pressed='true'] {
+  background: none;
+}
+#swatches [aria-pressed='true'] span {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+#saveColour {
+  font-weight: 550;
+  color: var(--accent);
+  padding: 0 5px;
+}
+#paletteTitle {
+  height: 38px;
+  flex: 1;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--edge);
+}
+#paletteName {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+#paletteName .lucide {
+  position: absolute;
+  right: 0;
+  pointer-events: none;
+  width: 15px;
+}
+#collection {
+  appearance: none;
+  -webkit-appearance: none;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  padding: 0 17px 0 0;
+  text-overflow: ellipsis;
+  width: 100%;
+  height: 100%;
+}
+#managePalette {
+  justify-content: flex-end;
+}
+#managePalette button {
+  padding: 0 5px;
+}
+#managePalette #deletePalette {
+  color: var(--danger);
+}
+#managePalette #stopEditing {
+  color: var(--accent);
+  font-weight: 600;
+}
+#nameForm {
+  margin: 5px 0;
+}
+#paletteHint {
+  font-size: 12px;
+  margin: 5px 0 0;
+  color: var(--muted);
+}
+#swatches .lucide {
+  position: absolute;
+  top: 2px;
+  right: 0;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: 100%;
+  width: 17px;
+  height: 17px;
+  padding: 2px;
+}

@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ColourBook, favourites, hex, hsv, normalise } from '../src/colour.ts'
+import { createPaletteManager } from '@dopamindlabs/drawing-controls/palettes'
+import { hex, hsv, normalise } from '@dopamindlabs/drawing-controls'
 import { figure, contains } from '@dopamindlabs/drawing-engine'
 import { Trace } from '@dopamindlabs/drawing-engine'
 const brush = { colour: '#4040f2', width: 7, opacity: 0.67 }
@@ -22,21 +23,21 @@ test('colour picker round trips hex, hue and grey without drift', () => {
   assert.equal(normalise('#badhex'), undefined)
 })
 test('swatches and named collections persist independently of built-in palettes', () => {
-  const b = new ColourBook()
+  const b = createPaletteManager()
   assert.equal(b.save('#ca4412'), true)
-  assert.equal(b.index, favourites)
+  assert.equal(b.current.name, 'Favourites')
   assert.equal(b.save('#ca4412'), false)
-  assert.ok(b.name('Essentials', '#aa0000', false))
-  assert.equal(b.name('  Sketches ', '#0aa321', false), undefined)
+  assert.throws(() => b.create('Essentials', '#aa0000'))
+  assert.equal(b.create('  Sketches ', '#0aa321'), undefined)
   b.save('#123123')
-  b.name('Sunset', '#ff0000', true)
-  const c = new ColourBook(b.serialise())
+  b.rename('Sunset')
+  const c = createPaletteManager({ saved: b.serialise() })
   assert.deepEqual(c.current, { name: 'Sunset', colours: ['#0aa321', '#123123'] })
   c.remove(0)
   assert.deepEqual(c.current.colours, ['#123123'])
   c.delete()
   assert.deepEqual(c.current.colours, ['#ca4412'])
-  assert.equal(new ColourBook('broken').index, 0)
+  assert.equal(createPaletteManager({ saved: 'broken' }).index, 0)
 })
 test('snapped geometry works in reverse directions and respects the screen-space threshold', () => {
   const p = { x: 120, y: 100 }

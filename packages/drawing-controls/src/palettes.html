@@ -1,0 +1,38 @@
+<div class="paletteRow">
+  <label id="paletteName"
+    ><select id="collection" part="collection" aria-label="Colour palette"></select
+    ><i data-lucide="chevron-down"></i
+  ></label>
+  <button id="saveColour" part="save-colour" aria-label="Save colour">
+    <i data-lucide="bookmark-plus"></i>Save
+  </button>
+  <button id="newPalette" part="new-palette" aria-label="New palette">
+    <i data-lucide="plus"></i>
+  </button>
+  <button id="editPalette" part="edit-palette" aria-label="Edit palette">
+    <i data-lucide="square-pen"></i>
+  </button>
+</div>
+<form id="nameForm" part="name-form" hidden>
+  <input
+    id="paletteTitle"
+    part="palette-title"
+    aria-label="Palette name"
+    placeholder="Palette name"
+    type="text"
+    maxlength="32"
+    autocomplete="off"
+    required
+  />
+  <button type="submit" id="submitName" aria-label="Save palette">
+    <i data-lucide="check"></i>
+  </button>
+  <button type="button" id="cancelName" aria-label="Cancel"><i data-lucide="x"></i></button>
+</form>
+<div id="managePalette" part="manage-palette" hidden>
+  <button id="renamePalette">Rename</button>
+  <button id="deletePalette" part="delete-palette">Delete palette</button>
+  <button id="stopEditing">Done</button>
+</div>
+<div id="swatches" part="swatches"></div>
+<p id="paletteHint" part="hint" hidden role="status"></p>

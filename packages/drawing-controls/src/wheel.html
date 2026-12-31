@@ -1,0 +1,75 @@
+<div class="paletteRow">
+  <h2 id="brush" part="title">Colour</h2>
+  <label id="hexLabel">
+    <span id="sample"></span>
+    <input
+      id="hex"
+      part="hex"
+      type="text"
+      aria-label="Hex colour"
+      spellcheck="false"
+      autocomplete="off"
+      maxlength="7"
+    />
+  </label>
+  <button id="doneColour" part="apply" aria-label="Apply colour">
+    <i data-lucide="check"></i>
+  </button>
+</div>
+<div class="mixer">
+  <div
+    id="wheel"
+    part="wheel"
+    tabindex="0"
+    role="slider"
+    aria-label="Hue and saturation"
+    aria-valuemin="0"
+    aria-valuemax="360"
+    aria-valuenow="0"
+  >
+    <span id="reticle" part="reticle"></span>
+  </div>
+  <label class="rail" title="Brightness">
+    <i data-lucide="sun"></i>
+    <input
+      id="brightness"
+      part="brightness"
+      type="range"
+      min="0"
+      max="100"
+      step="1"
+      aria-label="Brightness"
+    />
+    <output id="light"></output>
+  </label>
+  <label class="rail" id="opacityRail" title="Opacity">
+    <i data-lucide="blend"></i>
+    <input
+      id="opacity"
+      part="opacity"
+      type="range"
+      min="0"
+      max="100"
+      step="1"
+      aria-label="Opacity"
+    />
+    <output id="alpha"></output>
+  </label>
+</div>
+<div id="thickness" part="thickness">
+  <div class="paletteRow">
+    <label for="width">Thickness</label><span id="preview" part="preview"><span></span></span>
+    <label id="sizeLabel"
+      ><input
+        type="number"
+        inputmode="decimal"
+        id="size"
+        part="size"
+        aria-label="Thickness in pixels"
+        min="0.5"
+        step=".25"
+      />px</label
+    >
+  </div>
+  <input id="width" part="width" type="range" min="0.5" max="10" step=".25" />
+</div>

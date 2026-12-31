@@ -1,33 +1,4 @@
-export type HSV = { h: number; s: number; v: number }
-export function normalise(value: string) {
-  const digits = value.trim().replace(/^#/, '').toLowerCase()
-  if (/^[a-f0-9]{6}$/.test(digits)) return '#' + digits
-  if (/^[a-f0-9]{3}$/.test(digits)) return '#' + [...digits].map((v) => v + v).join('')
-}
-export function hsv(hex: string): HSV {
-  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
-  const v = Math.max(r, g, b),
-    delta = v - Math.min(r, g, b)
-  const sector = !delta
-    ? 0
-    : v === r
-      ? (g - b) / delta
-      : v === g
-        ? (b - r) / delta + 2
-        : (r - g) / delta + 4
-  return { h: (sector * 60 + 360) % 360, s: v ? delta / v : 0, v }
-}
-export function hex({ h, s, v }: HSV) {
-  const channel = (offset: number) => {
-    const k = (offset + h / 60) % 6
-    const c = v * (1 - s * Math.max(0, Math.min(k, 4 - k, 1)))
-    return Math.round(c * 255)
-      .toString(16)
-      .padStart(2, '0')
-  }
-  return '#' + channel(5) + channel(3) + channel(1)
-}
-
+import { normalise } from './colour.js'
 export const pigments = [
   '#232725',
   '#747774',
@@ -96,18 +67,33 @@ export const builtins: Collection[] = [
 ]
 export const favourites = builtins.length
 export class ColourBook {
-  readonly palettes: Collection[] = [...builtins, { name: 'Favourites', colours: [] }]
+  readonly palettes: Collection[]
+  readonly favourites: number
   index = 0
   get current() {
     return this.palettes[this.index]
   }
   get editable() {
-    return this.index >= favourites
+    return this.index >= this.favourites
   }
   get custom() {
-    return this.index > favourites
+    return this.index > this.favourites
   }
-  constructor(saved?: string | null) {
+  constructor(saved?: string | null, presets: readonly Collection[] = builtins) {
+    this.palettes = []
+    for (const preset of presets) {
+      const name = preset.name.trim().slice(0, 32)
+      if (!name || name.toLowerCase() === 'favourites' || this.has(name))
+        throw new Error('Invalid or duplicate preset name')
+      const colours = preset.colours.map((c) => {
+        const value = normalise(c)
+        if (!value) throw new TypeError('Expected a hex colour')
+        return value
+      })
+      this.palettes.push({ name, colours: [...new Set(colours)] })
+    }
+    this.favourites = this.palettes.length
+    this.palettes.push({ name: 'Favourites', colours: [] })
     if (!saved) return
     try {
       const { palettes, index } = JSON.parse(saved)
@@ -115,7 +101,7 @@ export class ColourBook {
       for (const [i, p] of palettes.entries()) {
         if (!Array.isArray(p?.colours)) continue
         const name = typeof p.name === 'string' ? p.name.trim().slice(0, 32) : ''
-        if (!i) this.palettes[favourites].colours = this.valid(p.colours)
+        if (!i) this.palettes[this.favourites].colours = this.valid(p.colours)
         else if (name && !this.has(name))
           this.palettes.push({ name, colours: this.valid(p.colours) })
       }
@@ -135,7 +121,7 @@ export class ColourBook {
     return this.palettes.some((p, i) => i !== except && p.name.toLowerCase() === name.toLowerCase())
   }
   serialise() {
-    return JSON.stringify({ palettes: this.palettes.slice(favourites), index: this.index })
+    return JSON.stringify({ palettes: this.palettes.slice(this.favourites), index: this.index })
   }
   name(value: string, colour: string, rename: boolean) {
     const name = value.trim().slice(0, 32)
@@ -145,7 +131,7 @@ export class ColourBook {
     else this.index = this.palettes.push({ name, colours: [colour] }) - 1
   }
   save(colour: string) {
-    if (!this.editable) this.index = favourites
+    if (!this.editable) this.index = this.favourites
     if (this.current.colours.includes(colour)) return false
     this.current.colours.push(colour)
     return true
@@ -156,6 +142,6 @@ export class ColourBook {
   delete() {
     if (!this.custom) return
     this.palettes.splice(this.index, 1)
-    this.index = favourites
+    this.index = this.favourites
   }
 }

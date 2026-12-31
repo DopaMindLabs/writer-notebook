@@ -1,11 +1,24 @@
 // VERSION and FILES are injected by scripts/offline.mjs.
+const build = VERSION.slice('notebook-'.length)
 self.addEventListener('install', (event) => {
   // Keep the open sheet intact and serve the update on the next launch or reload.
   event.waitUntil(
-    caches
-      .open(VERSION)
-      .then((cache) => cache.addAll(FILES.map((path) => new Request(path, { cache: 'no-store' }))))
-      .then(() => self.skipWaiting()),
+    (async () => {
+      const cache = await caches.open(VERSION)
+      try {
+        await cache.addAll(FILES.map((path) => new Request(path, { cache: 'no-store' })))
+        // The CDN can switch /sw.js and /index.html a few seconds apart.
+        // Only replace the working offline copy with a complete matching build.
+        const page = await cache.match('/index.html')
+        if (!page || !(await page.text()).includes(`data-version="${build}"`)) {
+          throw new Error('Notebook deployment is still updating')
+        }
+      } catch (error) {
+        await caches.delete(VERSION)
+        throw error
+      }
+      await self.skipWaiting()
+    })(),
   )
 })
 self.addEventListener('activate', (event) => {
@@ -16,7 +29,7 @@ self.addEventListener('activate', (event) => {
       }
       await self.clients.claim()
       for (const page of await self.clients.matchAll({ type: 'window' })) {
-        page.postMessage({ type: 'release', version: VERSION.slice('notebook-'.length) })
+        page.postMessage({ type: 'release', version: build })
       }
     })(),
   )

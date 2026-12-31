@@ -1,7 +1,7 @@
 import {
   clamp,
   finish,
-  smoothTail,
+  PenSmoother,
   touches,
   world,
   zoomAt,
@@ -43,6 +43,7 @@ type Gesture = {
   kind: string
   tool: Pen | 'eraser'
   points: Sample[]
+  smoother?: PenSmoother
   prediction?: Sample
   colour: string
   width: number
@@ -136,8 +137,9 @@ export function attachInput(opts: Options) {
           : (last?.p ?? 0.35)
         : 0.5
     const mix = 0.32 + 0.33 * Math.min(distance / 5, 1)
-    points.push({ ...p, p: last ? last.p + mix * (pressure - last.p) : pressure })
-    if (active.kind === 'pen') smoothTail(points, camera.zoom)
+    const point = { ...p, p: last ? last.p + mix * (pressure - last.p) : pressure }
+    if (active.smoother) active.smoother.add(points, point, camera.zoom)
+    else points.push(point)
   }
   // Limit a browser-supplied prediction to a short forward extension. It is
   // kept outside the samples that are indexed, saved and used for undo.
@@ -270,6 +272,7 @@ export function attachInput(opts: Options) {
     const tool = pen && (e.button === 5 || e.buttons & 32) ? 'eraser' : settings.tool
     const ink = tool === 'eraser' ? settings.nibs.pen : settings.nibs[tool]
     active = { id: e.pointerId, kind: e.pointerType, tool, points: [], ...ink }
+    if (pen && tool !== 'eraser') active.smoother = new PenSmoother()
     if (e.type === 'pointerdown') {
       sample(e)
       opts.refresh(tool === 'eraser')

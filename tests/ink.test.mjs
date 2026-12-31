@@ -1,6 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Notebook, finish, smoothTail, touches, world, zoomAt } from '../src/ink.ts'
+import {
+  Notebook,
+  finish,
+  PenSmoother,
+  SMOOTHING_WINDOW,
+  touches,
+  world,
+  zoomAt,
+} from '../src/ink.ts'
 
 const line = (id = 1, x = -600) =>
   finish(id, 'pen', '#000', 3, [
@@ -55,10 +63,10 @@ test('a single dot can be found and erased', () => {
 
 test('pen smoothing damps subpixel wobble without moving the latest sample or sharp turns', () => {
   const points = []
+  const smoother = new PenSmoother()
   for (let x = 0; x < 60; x++) {
     const sample = { x, y: x % 2 ? 0.3 : -0.3, p: x % 2 ? 0.56 : 0.44 }
-    points.push({ ...sample })
-    smoothTail(points, 1)
+    smoother.add(points, { ...sample }, 1)
     assert.deepEqual(points.at(-1), sample)
   }
   assert.deepEqual(points[0], { x: 0, y: -0.3, p: 0.44 })
@@ -69,6 +77,39 @@ test('pen smoothing damps subpixel wobble without moving the latest sample or sh
     { x: 2, y: 8, p: 0.9 },
     { x: 4, y: 0, p: 0.5 },
   ]
-  smoothTail(v, 1)
-  assert.deepEqual(v[1], { x: 2, y: 8, p: 0.9 })
+  const sharp = [],
+    corner = new PenSmoother()
+  for (const sample of v) corner.add(sharp, sample, 1)
+  assert.deepEqual(sharp[1], { x: 2, y: 8, p: 0.9 })
+})
+
+test('a closely sampled right angle stays sharp at minimum zoom', () => {
+  const raw = Array.from({ length: 25 }, (_, i) => ({
+    x: Math.min(0, i - 12) * 4,
+    y: Math.max(0, i - 12) * 4,
+    p: 0.5,
+  }))
+  const points = []
+  const smoother = new PenSmoother()
+  for (const point of raw) smoother.add(points, { ...point }, 0.125)
+  assert.deepEqual(points, raw)
+})
+
+test('the pen only adjusts the live tail and keeps settled samples fixed', () => {
+  const points = [],
+    settled = []
+  const smoother = new PenSmoother()
+  for (let i = 0; i < 80; i++) {
+    const angle = i * 0.1
+    const sample = {
+      x: Math.round(20 * Math.cos(angle)),
+      y: Math.round(20 * Math.sin(angle)),
+      p: 0.4 + i / 200,
+    }
+    smoother.add(points, sample, 0.25)
+    assert.deepEqual(points.slice(0, settled.length), settled)
+    assert.deepEqual(points.at(-1), sample)
+    const index = points.length - 1 - SMOOTHING_WINDOW
+    if (index >= 0) settled.push({ ...points[index] })
+  }
 })

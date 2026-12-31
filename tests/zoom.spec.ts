@@ -120,3 +120,65 @@ for (const tool of ['Pen', 'Pencil']) {
     }
   })
 }
+
+// A small loop with unevenly spaced Pencil samples. At 64x, repeated
+// averaging can flatten the sections where the pen travelled fastest.
+test('changing speed through a small loop keeps the curve round at maximum zoom', async ({
+  page,
+}) => {
+  await page.goto('/')
+  await page.waitForSelector('body[data-ready]')
+  await page.locator('#more').tap()
+  await page.getByRole('button', { name: 'Blank' }).tap()
+  await pinch(page, 320, 40)
+  const radius = 4.7
+  await page.evaluate((radius) => {
+    const canvas = document.querySelector('#ink')!
+    function send(type: string, angle: number) {
+      canvas.dispatchEvent(
+        new PointerEvent('pointer' + type, {
+          pointerId: 7,
+          pointerType: 'pen',
+          clientX: 512 + radius * Math.cos(angle),
+          clientY: 384 + radius * Math.sin(angle),
+          pressure: type === 'up' ? 0 : 0.42 + 0.14 * Math.sin(angle * 3),
+          buttons: type === 'up' ? 0 : 1,
+        }),
+      )
+    }
+    let angle = -0.78 * Math.PI
+    send('down', angle)
+    for (let i = 0; ; i++) {
+      const step = 0.6 * (1 + 0.58 * Math.sin(i * 0.77) + 0.12 * Math.cos(i * 0.35))
+      if (angle + step / radius > 1.05 * Math.PI) break
+      angle += step / radius
+      send('move', angle)
+    }
+    send('up', angle)
+  }, radius)
+  await pinch(page, 10, 640)
+  await expect(page.locator('#zoom')).toHaveText('800%')
+  const peak = await page.evaluate((radius) => {
+    const canvas = document.querySelector<HTMLCanvasElement>('#paper')!
+    const { width, data } = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height)
+    const scale = width / 1024
+    let peak = 0
+    // Locate the painted centreline along each radius, away from the caps.
+    for (let i = -103; i <= 103; i++) {
+      const angle = i * 0.02
+      let weight = 0,
+        sum = 0
+      for (let d = -25; d <= 25; d += 0.25) {
+        const x = Math.floor((512 + (radius + d) * Math.cos(angle)) * scale)
+        const y = Math.floor((384 + (radius + d) * Math.sin(angle)) * scale)
+        const ink = Math.max(0, data[0] - data[4 * (y * width + x)])
+        sum += d * ink
+        weight += ink
+      }
+      if (!weight) throw new Error('Gap at angle ' + angle)
+      peak = Math.max(peak, Math.abs(sum / weight))
+    }
+    return peak
+  }, radius * 64)
+  expect(peak).toBeLessThan(1)
+})

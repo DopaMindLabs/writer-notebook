@@ -219,7 +219,7 @@ export function attachInput(opts: Options) {
   for (const name of ['touchstart', 'touchmove', 'touchend', 'touchcancel'] as const)
     canvas.addEventListener(name, handleTouches, { passive: false })
 
-  canvas.addEventListener('pointerdown', (e) => {
+  function begin(e: PointerEvent) {
     e.preventDefault()
     const pen = e.pointerType === 'pen',
       touch = e.pointerType === 'touch'
@@ -228,7 +228,9 @@ export function attachInput(opts: Options) {
     if (dismissed && !pen && !touch) return
     if (!pen && !touch && e.button !== 0 && e.button !== 1) return
     if (pen) {
-      if (active?.kind === 'touch') finishGesture(true)
+      // One physical pen has one contact. A fresh down is a new stroke even
+      // when the previous up never arrived and the pointer ID was reused.
+      if (active) finishGesture(active.kind === 'touch')
       resetNavigation()
       if (!sawStylus) {
         sawStylus = true
@@ -244,7 +246,13 @@ export function attachInput(opts: Options) {
         (dismissed || performance.now() < ignoreTouchUntil || Math.max(e.width, e.height) > 55)
       )
         return
-    } else if (e.isTrusted) canvas.setPointerCapture(e.pointerId)
+    } else if (e.isTrusted && !canvas.hasPointerCapture(e.pointerId)) {
+      try {
+        canvas.setPointerCapture(e.pointerId)
+      } catch {
+        // A short tap can already have ended. Still draw the delivered samples.
+      }
+    }
     if (
       space ||
       e.button === 1 ||
@@ -259,15 +267,27 @@ export function attachInput(opts: Options) {
     const tool = pen && (e.button === 5 || e.buttons & 32) ? 'eraser' : settings.tool
     const ink = tool === 'eraser' ? settings.nibs.pen : settings.nibs[tool]
     active = { id: e.pointerId, kind: e.pointerType, tool, points: [], ...ink }
-    sample(e)
-    opts.refresh(tool === 'eraser')
-  })
+    if (e.type === 'pointerdown') {
+      sample(e)
+      opts.refresh(tool === 'eraser')
+    }
+  }
+  canvas.addEventListener('pointerdown', begin)
+  const inContact = (e: PointerEvent) => e.pressure > 0 && (e.buttons & 33) !== 0
   canvas.addEventListener('pointermove', (e) => {
+    // Recover a missing down from actual tip or eraser contact. Never draw
+    // through hover positions that preceded the first pressed sample.
+    const recover = e.pointerType === 'pen' && !active && !fingers.has(e.pointerId) && inContact(e)
+    if (recover) begin(e)
     if (touchNavigation) return
     if (fingers.has(e.pointerId)) fingers.set(e.pointerId, pos(e))
     if (active?.id === e.pointerId) {
+      if (active.kind === 'pen' && !e.buttons && !e.pressure) {
+        finishGesture()
+        return
+      }
       const events = e.getCoalescedEvents?.() ?? []
-      for (const input of events) sample(input)
+      for (const input of events) if (!recover || inContact(input)) sample(input)
       sample(e)
       if (active.kind === 'pen' && active.tool !== 'eraser') predict(active, e)
       opts.refresh(active.tool === 'eraser')
@@ -288,6 +308,12 @@ export function attachInput(opts: Options) {
   }
   for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'] as const)
     canvas.addEventListener(name, end)
+  // Capture is best effort. A release over the toolbar must also end the stroke.
+  for (const name of ['pointerup', 'pointercancel'] as const) {
+    window.addEventListener(name, (e) => {
+      if (e.target !== canvas && e.pointerId === active?.id) end(e)
+    }, true)
+  }
   canvas.addEventListener(
     'wheel',
     (e) => {

@@ -402,3 +402,77 @@ test.describe('high density pen input', () => {
     await expect.poll(() => inkAt(page, 700, 600)).toBe(true)
   })
 })
+
+test('pen only: a missing release never blocks or joins subsequent contacts', async ({ page }) => {
+  await page.evaluate(() => {
+    const canvas = document.querySelector('#ink')!
+    function pen(type: string, id: number, x: number, pressed = true) {
+      canvas.dispatchEvent(new PointerEvent(type, {
+        pointerType: 'pen', pointerId: id, clientX: x, clientY: 240,
+        buttons: pressed ? 1 : 0, pressure: pressed ? 0.65 : 0,
+      }))
+    }
+    pen('pointerdown', 10, 170)
+    pen('pointermove', 10, 220)
+    // Neither up nor lost capture arrives before the next down.
+    pen('pointerdown', 11, 330)
+    pen('pointermove', 11, 380)
+    pen('lostpointercapture', 10, 220, false)
+    // A browser can also reuse the same ID for the next stroke.
+    pen('pointerdown', 11, 490)
+    pen('pointerup', 11, 540, false)
+    for (let i = 0; i < 12; i++) {
+      pen('pointerdown', 11, 625 + i * 18)
+      pen('pointerup', 11, 625 + i * 18, false)
+    }
+  })
+  for (const x of [190, 350, 515, 625, 823]) expect(await inkAt(page, x)).toBe(true)
+  for (const x of [275, 430, 610]) expect(await inkAt(page, x)).toBe(false)
+  await page.reload()
+  await expect.poll(() => inkAt(page, 350)).toBe(true)
+  expect(await inkAt(page, 430)).toBe(false)
+})
+
+test('pen only: recover a pressed move without a down and ignore hover', async ({ page }) => {
+  await page.evaluate(() => {
+    const canvas = document.querySelector('#ink')!
+    const pointer = (type: string, x: number, pressure: number, buttons = 0) =>
+      new PointerEvent('pointer' + type, {
+        pointerType: 'pen', pointerId: 55, clientX: x, clientY: 240, pressure, buttons,
+      })
+    canvas.dispatchEvent(pointer('move', 160, 0))
+    const batch = pointer('move', 365, 0.7, 1)
+    Object.defineProperty(batch, 'getCoalescedEvents', {
+      value: () => [pointer('move', 180, 0), pointer('move', 270, 0.6, 1)],
+    })
+    canvas.dispatchEvent(batch)
+    canvas.dispatchEvent(pointer('up', 370, 0))
+    canvas.dispatchEvent(pointer('down', 420, 0.6, 1))
+    canvas.dispatchEvent(pointer('move', 450, 0.7, 1))
+    // Hover resumes without an up. No line may extend towards the next word.
+    canvas.dispatchEvent(pointer('move', 630, 0))
+    canvas.dispatchEvent(pointer('down', 710, 0.7, 1))
+    canvas.dispatchEvent(pointer('up', 760, 0))
+  })
+  for (const x of [302, 354, 438, 740]) expect(await inkAt(page, x)).toBe(true)
+  for (const x of [160, 230, 550, 630]) expect(await inkAt(page, x)).toBe(false)
+  await page.locator('#undo').tap()
+  await expect.poll(() => inkAt(page, 740)).toBe(false)
+  expect(await inkAt(page, 438)).toBe(true)
+})
+
+test('capture failure does not discard the first sample', async ({ page }) => {
+  const errors: Error[] = []
+  page.on('pageerror', (error) => errors.push(error))
+  await page.evaluate(() => {
+    document.querySelector('#ink')!.setPointerCapture = () => {
+      throw new DOMException('Pointer no longer active', 'NotFoundError')
+    }
+  })
+  await page.mouse.move(260, 240)
+  await page.mouse.down()
+  await page.mouse.move(400, 240, { steps: 4 })
+  await page.mouse.up()
+  expect(errors).toHaveLength(0)
+  expect(await inkAt(page, 280)).toBe(true)
+})

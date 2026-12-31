@@ -191,6 +191,10 @@ export function attachInput(opts: Options) {
   // Touch identifiers and pointer IDs are separate. Only one stream owns the
   // camera until the last finger lifts, so a move can never zoom twice.
   function handleTouches(e: TouchEvent) {
+    // Keep rapid neighbouring pen contacts out of native tap gestures. Safari
+    // also sends touch events while a pen pointer is active and after its up.
+    // Claim them before either early return. The app handles its own pinch.
+    if (e.cancelable) e.preventDefault()
     if (active && active.kind !== 'touch') return
     if (!touchNavigation && e.targetTouches.length < 2) return
     const contacts = Array.from(e.targetTouches).filter(
@@ -203,7 +207,6 @@ export function attachInput(opts: Options) {
       fingers.clear()
       touchNavigation = true
     }
-    if (e.cancelable) e.preventDefault()
     if (!contacts.length) {
       resetNavigation()
       opts.remember()

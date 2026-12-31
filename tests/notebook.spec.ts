@@ -476,3 +476,39 @@ test('capture failure does not discard the first sample', async ({ page }) => {
   expect(errors).toHaveLength(0)
   expect(await inkAt(page, 280)).toBe(true)
 })
+
+test('quick strokes keep the canvas touch sequence out of native tap gestures', async ({ page }) => {
+  const prevented = await page.evaluate(() => {
+    const canvas = document.querySelector('#ink')!
+    const results: boolean[] = []
+    function touch(type: string, x: number) {
+      const t = { identifier: 61, clientX: x, clientY: 240, touchType: 'stylus' }
+      const list = type === 'end' ? [] : [t]
+      const e = new Event('touch' + type, { cancelable: true, bubbles: true })
+      Object.assign(e, { targetTouches: list, touches: list, changedTouches: [t] })
+      canvas.dispatchEvent(e)
+      results.push(e.defaultPrevented)
+    }
+    function pen(type: string, x: number) {
+      canvas.dispatchEvent(new PointerEvent('pointer' + type, {
+        pointerId: 7, pointerType: 'pen', clientX: x, clientY: 240,
+        buttons: type === 'up' ? 0 : 1, pressure: type === 'up' ? 0 : 0.6,
+      }))
+    }
+    for (const x of [300, 322, 344]) {
+      pen('down', x)
+      touch('start', x)
+      pen('move', x + 7)
+      touch('move', x + 7)
+      pen('up', x + 10)
+      touch('end', x + 10)
+    }
+    return results
+  })
+  expect(prevented).toEqual(Array(9).fill(true))
+  for (const x of [304, 326, 348]) expect(await inkAt(page, x)).toBe(true)
+  for (const x of [316, 338]) expect(await inkAt(page, x)).toBe(false)
+  await page.locator('#undo').tap()
+  await expect.poll(() => inkAt(page, 348)).toBe(false)
+  expect(await inkAt(page, 326)).toBe(true)
+})

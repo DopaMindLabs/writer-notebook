@@ -1,5 +1,19 @@
 # Notebook renderer measurements
 
+## Handwriting at different speeds
+
+Open [the replay](https://writer-notebook.vercel.app/benchmark/handwriting/) or run `npm run build:web` and `npx playwright test tests/handwriting.spec.ts --workers=1`. The two browsers run separately to avoid competing for frames.
+
+The replay starts with “logic” in six separate strokes. The loop of the “o” follows a quick lift after the “l”. The “g” has a second loop and the “i” has a separate dot. The longer sample uses 11 paths for “A quick note.”, including a separate dot, crossbars and full stop.
+
+The pen slows at bends, accelerates on straighter sections and presses harder on downstrokes. Each pass samples the same path at 240 samples per second, with shorter or longer pauses between strokes. This rate and the movement model are test inputs. Neither comes from a recorded Apple Pencil session.
+
+Elapsed time determines which samples to deliver together. A delayed frame gets more samples without skipping contacts. The test sends pen pointer events through the editor's input, smoothing, drawing and spatial indexing code. Only synthetic strokes go through the editor's save routine into a separate test database. Replay starts on a blank page. The older stress test below exercises a populated notebook.
+
+Each row reports completed strokes, the 95th percentile and the longest animation frame interval immediately following a batch of pen events, including lifts. The measurement includes the animated stylus and readouts. It excludes idle intervals during pauses and cannot measure physical contact-to-screen latency.
+
+[Try Pencil](https://writer-notebook.vercel.app/benchmark/handwriting/#pencil) counts incoming pen downs, ups and cancellations separately from completed strokes. When the browser labels a touch as a stylus, a separate counter shows how many such touch starts it reported. These and pen downs can describe the same contacts. Compare the counts without adding them. A new down closes an unfinished stroke. A pressed move can recover a missing down. A cancellation can leave partial ink. A contact that generates no input at all is invisible to the page. Test marks never enter either database.
+
 ## Handwriting in the editor
 
 Run `npm run build:web` and `npm run bench:ink` after installing the Playwright browsers. The script runs the built editor in fresh, local browser profiles. To compare against an earlier build, set `BENCH_DIST` to its absolute output directory.

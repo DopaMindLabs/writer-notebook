@@ -34,3 +34,12 @@ for (const name of ['canvas', 'ogl', 'konva', 'pixi', 'pixi-gl', 'pixi-app', 'pi
 }
 writeFileSync(output + '/sizes.json', JSON.stringify(sizes))
 for (const file of ['index.html', 'run.js']) copyFileSync('benchmark/' + file, output + '/' + file)
+
+// Share the editor input and drawing code, without shipping the test to the app.
+await build({
+  root: resolve('benchmark/handwriting'),
+  configFile: false,
+  base: './',
+  logLevel: 'error',
+  build: { outDir: output + '/handwriting', target: 'safari16', emptyOutDir: true },
+})

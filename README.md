@@ -14,6 +14,12 @@ On iPad, open the deployed URL in Safari, use **Share → Add to Home Screen**, 
 
 Open **…** to see the build number and reload the app. When a new release is ready, **Reload** changes to **Load update**. The app waits for you to choose when to reload, so it never interrupts writing. Reloading starts a new undo history.
 
+### Check missed Pencil strokes
+
+Open [Try Pencil](https://writer-notebook.vercel.app/benchmark/handwriting/#pencil) and write “logic” on the ruled area. Lift after each letter and dot the “i” separately. Expect six pen downs, six pen ups and six strokes. If a letter goes missing, compare these counts. The test keeps your handwriting in memory and never opens your notebook.
+
+Select **Replay** to watch simulated handwriting at half, normal and double speed. Switch between Pen and Pencil or choose the longer sample.
+
 ### Where your notes live
 
 Strokes are stored in IndexedDB on this device. The paper, tool preferences and last view are local too. There is no remote copy or synchronisation. Browser tabs, Home Screen installs, native apps and different deployment URLs can have separate storage. Use a single editing window. Clearing site data or uninstalling can remove your notes. Export important work before changing devices. PNG exports are flattened images, limited to 4,096 pixels on the longest side.

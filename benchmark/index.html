@@ -24,6 +24,7 @@
       align-items: center;
       justify-content: space-between;
       gap: 12px;
+      flex-wrap: wrap;
     }
     a {
       color: inherit;
@@ -109,6 +110,7 @@
       pointer-events: none;
     }
     section {
+      flex-wrap: nowrap;
       justify-content: flex-start;
       gap: 22px;
       margin: 20px auto;
@@ -144,7 +146,9 @@
     }
   </style>
   <header>
-    <a href="/">← Notebook</a><button type="button" disabled id="start">Run on this device</button>
+    <a href="/">← Notebook</a>
+    <a href="./handwriting/">Handwriting</a>
+    <button type="button" disabled id="start">Run on this device</button>
   </header>
   <h1>Canvas renderers</h1>
   <p>

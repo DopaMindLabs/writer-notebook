@@ -1,5 +1,5 @@
-import type { BBox } from 'rbush'
-import { Board, type Item, type Paper, bounds } from '../board.ts'
+import type { BBox } from '../ink.js'
+import { Board, type Item, type Paper, bounds } from '../board.js'
 import {
   Trace,
   type Brush,
@@ -10,10 +10,10 @@ import {
   overlaps,
   width,
   height,
-} from '../ink.ts'
-import { Device, type View, type Texture, type Target, whole, pixels } from './device.ts'
-import { Batch } from './batch.ts'
-import { Objects } from './objects.ts'
+} from '../ink.js'
+import { Device, type View, type Texture, type Target, whole, pixels } from './device.js'
+import { Batch } from './batch.js'
+import { Objects } from './objects.js'
 
 const SIDE = 512,
   BORDER = 2,
@@ -40,6 +40,7 @@ export class Renderer {
   private scene!: Texture
   private prefix?: Texture
   private live?: Live
+  private objectPreview?: BBox
   private view!: View
   private dpr = 1
   constructor(
@@ -51,6 +52,16 @@ export class Renderer {
     this.dev = new Device(gl)
     this.batch = new Batch(this.dev)
     this.objects = new Objects(this.dev, images)
+  }
+  dispose() {
+    this.live = undefined
+    for (const tile of this.tiles.values()) this.dev.release(tile.target)
+    this.tiles.clear()
+    this.dev.release(this.scene)
+    this.dev.release(this.prefix)
+    this.batch.dispose()
+    this.objects.dispose()
+    this.dev.dispose()
   }
   resize(w: number, h: number) {
     const gl = this.dev.gl
@@ -108,7 +119,7 @@ export class Renderer {
       if (!brush) return
       const dirty = pixels(area, v, t)
       this.dev.clear(mask, dirty)
-      this.batch.paint(mask, dirty, v)
+      this.batch.paint(mask, dirty, v, brush)
       this.batch.apply(t, dirty, brush)
       brush = undefined
       area = empty()
@@ -122,7 +133,12 @@ export class Renderer {
       }
       if (
         brush &&
-        (brush.opacity < 1 || item.brush.opacity < 1 || item.brush.colour !== brush.colour)
+        (brush.opacity < 1 ||
+          item.brush.opacity < 1 ||
+          item.brush.colour !== brush.colour ||
+          brush.tip !== item.brush.tip ||
+          brush.tip === 'soft' ||
+          brush.tip === 'charcoal')
       )
         flush()
       brush = item.brush
@@ -157,6 +173,7 @@ export class Renderer {
   }
   draw(c: Camera, style: Paper, omit: Set<Item>) {
     this.live = undefined
+    this.objectPreview = undefined
     const t = this.scene
     const v = (this.view = { x: c.x, y: c.y, scale: c.zoom * this.dpr, dpr: this.dpr })
     this.paper(t, v, style)
@@ -223,7 +240,7 @@ export class Renderer {
       if (!live.count) dev.clear(this.prefix)
       const part = trace.fixed[live.count++]
       batch.add(part, v, t)
-      batch.paint(this.prefix, pixels(part, v, t), v)
+      batch.paint(this.prefix, pixels(part, v, t), v, trace.brush)
       extend(dirty, part)
       extend(live.bounds, part)
     }
@@ -237,12 +254,15 @@ export class Renderer {
     if (live.count) dev.copy(this.prefix!, mask, region)
     else dev.clear(mask, region)
     batch.add(tail, v, t)
-    batch.paint(mask, region, v)
+    batch.paint(mask, region, v, trace.brush)
     dev.copy(this.scene, t, region)
     batch.apply(t, region, trace.brush)
   }
   previewObjects(items: Item[]) {
-    this.dev.copy(this.scene, this.screen, whole(this.screen))
+    const next = bounds(items)
+    const area = this.objectPreview ? extend(this.objectPreview, next) : next
+    this.dev.copy(this.scene, this.screen, pixels(area, this.view, this.screen))
+    this.objectPreview = next
     this.render(this.screen, this.view, items, new Set())
   }
   append(item: Item) {
@@ -268,7 +288,7 @@ export class Renderer {
   // The only GPU readback is a user-requested export. Render from vectors
   // in small blocks, independent of the current view and cached tile scale.
   export(style: Paper) {
-    const all = bounds(this.board.tree.all())
+    const all = bounds(this.board.all())
     if (!Number.isFinite(all.minX)) return
     const w = width(all) + 96,
       h = height(all) + 96

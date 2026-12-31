@@ -1,4 +1,4 @@
-import type { Edit, Item } from './board.ts'
+import type { Edit, Item } from '@dopamindlabs/drawing-engine'
 
 // A separate local document. Never open or upgrade a previous notebook.
 export async function openBoard() {

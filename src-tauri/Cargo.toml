@@ -1,6 +1,6 @@
 [package]
 name = "writer-notebook"
-version = "0.1.0"
+version = "0.2.0-alpha.1"
 description = "A local, pen-first notebook"
 repository = "https://github.com/DopaMindLabs/writer-notebook"
 edition = "2024"

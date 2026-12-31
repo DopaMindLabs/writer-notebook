@@ -1,9 +1,14 @@
-import { Board, bounds, type Item, type Edit } from './board.ts'
-import { Trace, world, zoomAt, clamp, distance, width, height, type Point } from './ink.ts'
-import { listen, type Gesture } from './input.ts'
+import {
+  Board,
+  createDrawing,
+  type Drawing,
+  type Edit,
+  height,
+  width,
+  zoomAt,
+} from '@dopamindlabs/drawing-engine'
 import { objects } from './objects.ts'
 import { openBoard } from './storage.ts'
-import { Renderer } from './gl/renderer.ts'
 import {
   btn,
   el,
@@ -13,7 +18,6 @@ import {
   setupTools,
   choose,
   tool,
-  nib,
   remember,
   queueSave,
   toast,
@@ -22,15 +26,6 @@ import {
 } from './tools.ts'
 
 const canvas = el('board') as HTMLCanvasElement
-const gl = canvas.getContext('webgl2', {
-  alpha: true,
-  antialias: false,
-  desynchronized: true,
-  depth: false,
-  stencil: false,
-  preserveDrawingBuffer: true,
-  premultipliedAlpha: true,
-})
 const images = new WeakMap<ArrayBuffer, HTMLImageElement>()
 let storage: Awaited<ReturnType<typeof openBoard>> | undefined
 let failed = false,
@@ -53,46 +48,15 @@ try {
   saveError()
 }
 const board = new Board(storage?.items ?? [])
-let renderer: Renderer | undefined, trace: Trace | undefined
-let dirty = true,
-  frame = 0,
-  space = false
-let floating: Item[] = []
-const omitted = new Set<Item>()
+let input: Drawing
+let space = false
 function buttons() {
-  const empty = board.tree.toJSON().minX === Infinity
+  const empty = board.extent.minX === Infinity
   btn('clear').disabled = btn('export').disabled = empty
   btn('undo').disabled = !board.undoable
   btn('redo').disabled = !board.redoable
 }
-function draw() {
-  frame = 0
-  if (!renderer || gl?.isContextLost()) return
-  if (dirty) {
-    renderer.draw(camera, prefs.paper, omitted)
-    const percent = camera.zoom === 0.125 ? '12.5' : Math.round(camera.zoom * 100)
-    btn('actual').textContent = percent + '%'
-    if (!floating.length) controls.show()
-    dirty = false
-  }
-  if (trace) renderer.preview(trace)
-  else if (floating.length) renderer.previewObjects(floating)
-}
-function request() {
-  if (!frame) frame = requestAnimationFrame(draw)
-}
-function redraw() {
-  dirty = true
-  request()
-}
-function hide(items: Item[]) {
-  renderer?.invalidate([...omitted, ...items])
-  omitted.clear()
-  for (const i of items) omitted.add(i)
-  redraw()
-}
-function apply(change: Edit | undefined, fresh = false) {
-  if (!change) return
+function onChange(change: Edit) {
   if (storage && !failed) {
     pending++
     storageStatus()
@@ -104,220 +68,103 @@ function apply(change: Edit | undefined, fresh = false) {
         storageStatus()
       })
   }
-  if (fresh && !dirty && renderer && !gl?.isContextLost()) renderer.append(change.after[0])
-  else {
-    renderer?.invalidate([...change.before, ...change.after])
-    redraw()
-  }
   buttons()
 }
+setupTools(
+  () => controls.unselect(),
+  () => input.setPaper(prefs.paper),
+)
 const controls = objects({
   board,
   images,
-  edit: (before, after) => apply(board.edit(before, after)),
-  hide,
-  float(items) {
-    floating = items
-    request()
-  },
-  ready(item) {
-    renderer?.invalidate([item])
-    redraw()
-  },
+  edit: (before, after) => input.edit(before, after),
+  hide: (items) => input.hide(items),
+  float: (items) => input.float(items),
 })
-setupTools(controls.unselect, redraw)
 buttons()
-for (const item of board.tree.all()) void controls.load(item)
-
 function error(text: string) {
   document.body.removeAttribute('data-ready')
   el('error').hidden = false
   el('error').querySelector('p')!.textContent = text
 }
-function resize() {
-  if (!renderer || gl?.isContextLost()) return
-  const w = canvas.clientWidth,
-    h = canvas.clientHeight
-  if (!w || !h) return
-  renderer.resize(w, h)
-  redraw()
+function ready() {
+  el('error').hidden = true
+  document.body.dataset.ready = 'true'
 }
-function boot() {
-  if (!gl) {
-    error('WebGL 2 is unavailable. Open this board in a browser with hardware graphics enabled.')
-    return
-  }
-  if (gl.isContextLost()) return
-  try {
-    renderer = new Renderer(gl, board, images)
-    resize()
-    cancelAnimationFrame(frame)
-    draw()
-    el('error').hidden = true
-    document.body.dataset.ready = 'true'
-  } catch (e) {
-    console.error(e)
-    renderer = undefined
-    error('The graphics engine could not start. Close unused tabs and try again.')
-  }
-}
-canvas.addEventListener('webglcontextlost', (event) => {
-  event.preventDefault()
-  renderer = undefined
-  input.finish()
-  error('Waiting for the graphics device to reconnect. Your board is still in memory.')
-})
-canvas.addEventListener('webglcontextrestored', boot)
-new ResizeObserver(resize).observe(canvas)
-window.addEventListener('resize', resize)
 btn('retry').onclick = () => {
   if (!failed && !pending) location.reload()
 }
-
-const xy = (e: PointerEvent) => ({ x: e.clientX, y: e.clientY })
-const position = (e: PointerEvent) => world(camera, xy(e))
-function moveBoard(e: PointerEvent): Gesture {
-  const start = position(e)
-  return {
-    sample(p) {
-      zoomAt(camera, start, xy(p), camera.zoom)
-      redraw()
-    },
-    end() {
-      remember()
-    },
-  }
-}
-function eraser(): Gesture {
-  const cursor = el('rubber')
-  let last: Point | undefined
-  function erase(p: Point) {
-    for (const s of board.at(p, 12 / camera.zoom)) {
-      if (s.kind !== 'ink' || omitted.has(s)) continue
-      omitted.add(s)
-      renderer?.invalidate([s])
-      redraw()
-    }
-  }
-  return {
-    sample(e) {
-      cursor.hidden = false
-      cursor.style.left = e.clientX + 'px'
-      cursor.style.top = e.clientY + 'px'
-      const p = position(e)
-      if (!last) erase(p)
-      else {
-        const count = clamp(Math.ceil((distance(last, p) * camera.zoom) / 6), 1, 256)
-        for (let i = 1; i <= count; i++)
-          erase({
-            x: last.x + ((p.x - last.x) * i) / count,
-            y: last.y + ((p.y - last.y) * i) / count,
-          })
-      }
-      last = p
-    },
-    end(cancel) {
-      cursor.hidden = true
-      const removed = [...omitted]
-      if (!removed.length) return
-      hide([])
-      if (!cancel) apply(board.edit(removed, []))
-    },
-  }
-}
-function write(e: PointerEvent): Gesture {
-  const g = (trace = new Trace(prefs.brushes[nib], camera.zoom))
-  const points = g.points
-  const pressure = e.pointerType === 'pen' && prefs.pressure && nib !== 'marker'
-  let timer = 0,
-    force = 0.5
-  return {
-    sample(event) {
-      const p = position(event),
-        prev = points.at(-1)
-      const length = prev ? distance(p, prev) * camera.zoom : Infinity
-      if (length < 0.15) return
-      if (pressure && event.pressure > 0) force = clamp(event.pressure, 0.01, 1)
-      const mix = 0.32 + 0.33 * Math.min(length / 5, 1)
-      g.add({ ...p, p: prev ? prev.p + mix * (force - prev.p) : force })
-    },
-    preview(event) {
-      clearTimeout(timer)
-      g.prediction = undefined
-      const a = points.at(-2),
-        b = points.at(-1)
-      const guess = event.pointerType === 'pen' ? event.getPredictedEvents?.()[0] : undefined
-      if (guess && a && b) {
-        const p = position(guess),
-          len = distance(p, b),
-          step = distance(b, a)
-        const dx = p.x - b.x,
-          dy = p.y - b.y
-        if (len * camera.zoom > 0.25 && dx * (b.x - a.x) + dy * (b.y - a.y) > 0.8 * len * step) {
-          const f = Math.min(
-            1,
-            8 / Math.max(1, guess.timeStamp - event.timeStamp),
-            6 / (len * camera.zoom),
-            (2 * step) / len,
-          )
-          g.prediction = { x: b.x + f * dx, y: b.y + f * dy, p: b.p }
-          timer = window.setTimeout(() => {
-            if (trace === g) {
-              g.prediction = undefined
-              request()
-            }
-          }, 34)
+function boot() {
+  try {
+    input = createDrawing(canvas, {
+      board,
+      images,
+      camera,
+      paper: prefs.paper,
+      onChange,
+      onRender(view, previewing) {
+        const percent = view.zoom === 0.125 ? '12.5' : Math.round(view.zoom * 100)
+        btn('actual').textContent = percent + '%'
+        if (!previewing) controls.show()
+      },
+      onEraser(point, diameter) {
+        const cursor = el('rubber')
+        cursor.hidden = !point
+        if (point) {
+          cursor.style.width = cursor.style.height = diameter + 'px'
+          cursor.style.left = point.x + 'px'
+          cursor.style.top = point.y + 'px'
         }
-      }
-      // Draw first contact immediately. Batch further samples for one GPU
-      // update per display frame without throwing away coalesced positions.
-      if (points.length === 1 && !dirty) renderer?.preview(g)
-      else request()
-    },
-    end(cancel) {
-      clearTimeout(timer)
-      trace = undefined
-      if (cancel || !points.length) {
-        renderer?.cancel()
-        return
-      }
-      const path = g.finish()
-      apply(board.edit([], [{ ...board.id(), ...bounds(path.parts), kind: 'ink', ...path }]), true)
-    },
+      },
+      onImageError() {
+        toast('Unable to load an image')
+      },
+      onContext(state) {
+        if (state === 'lost')
+          error('Waiting for the graphics device to reconnect. Your board is still in memory.')
+        else if (state === 'ready') ready()
+        else error('The graphics engine could not restart. Close unused tabs and try again.')
+      },
+      onStart(e) {
+        if (controls.editing) {
+          controls.finishEditor()
+          return false
+        }
+        const picking = !el('palette').hidden
+        if (closePanels() && !picking && e.pointerType !== 'pen') return false
+        const pen = e.pointerType === 'pen'
+        if (pen && prefs.auto && prefs.finger) {
+          prefs.finger = false
+          field('finger').checked = false
+          queueSave()
+        }
+        if (
+          space ||
+          e.button === 1 ||
+          tool === 'hand' ||
+          (tool !== 'select' && e.pointerType === 'touch' && !prefs.finger)
+        )
+          return { tool: 'hand' }
+        if (tool === 'eraser' || (pen && (e.button === 5 || e.buttons & 32)))
+          return { tool: 'eraser', width: prefs.brushes.eraser.width }
+        if (tool === 'select') return controls.selectGesture(e)
+        return {
+          tool,
+          ...prefs.brushes[tool],
+          pressure: prefs.pressure,
+          snap: prefs.snap,
+          fill: prefs.fill,
+        }
+      },
+      onNavigate: closePanels,
+      onViewEnd: queueSave,
+    })
+    ready()
+  } catch (e) {
+    console.error(e)
+    error('The WebGL 2 drawing engine could not start. Check hardware graphics and try again.')
   }
 }
-const input = listen(canvas, {
-  camera,
-  start(e) {
-    if (!renderer) return
-    if (controls.editing) {
-      controls.finishEditor()
-      return
-    }
-    if (closePanels() && e.pointerType !== 'pen') return
-    const pen = e.pointerType === 'pen'
-    if (pen && prefs.auto && prefs.finger) {
-      prefs.finger = false
-      field('finger').checked = false
-      queueSave()
-    }
-    if (
-      space ||
-      e.button === 1 ||
-      tool === 'hand' ||
-      (tool !== 'select' && e.pointerType === 'touch' && !prefs.finger)
-    )
-      return moveBoard(e)
-    if (tool === 'eraser' || (pen && (e.button === 5 || e.buttons & 32))) return eraser()
-    if (tool === 'select') return controls.selectGesture(e)
-    return write(e)
-  },
-  navigate() {
-    closePanels()
-    redraw()
-  },
-  save: queueSave,
-})
 function beforeEdit() {
   input.finish()
   controls.finishEditor()
@@ -326,11 +173,11 @@ function beforeEdit() {
 }
 btn('undo').onclick = () => {
   beforeEdit()
-  apply(board.undo())
+  input.undo()
 }
 btn('redo').onclick = () => {
   beforeEdit()
-  apply(board.redo())
+  input.redo()
 }
 btn('clear').onclick = () => {
   const label = btn('clear').querySelector('span')!
@@ -339,13 +186,10 @@ btn('clear').onclick = () => {
     return
   }
   beforeEdit()
-  apply(board.edit(board.tree.all(), []))
+  input.clear()
 }
 function zoom(factor: number) {
-  input.finish()
-  const p = { x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 }
-  zoomAt(camera, world(camera, p), p, factor)
-  redraw()
+  input.zoomTo(factor)
   remember()
 }
 btn('actual').onclick = () => zoom(1)
@@ -353,7 +197,7 @@ btn('in').onclick = () => zoom(camera.zoom * Math.SQRT2)
 btn('out').onclick = () => zoom(camera.zoom / Math.SQRT2)
 btn('fit').onclick = () => {
   input.finish()
-  const b = board.tree.toJSON(),
+  const b = board.extent,
     top = el('dock').getBoundingClientRect().bottom + 24
   if (Number.isFinite(b.minX)) {
     const w = canvas.clientWidth,
@@ -366,27 +210,18 @@ btn('fit').onclick = () => {
       scale,
     )
   } else Object.assign(camera, { x: 0, y: 0, zoom: 1 })
-  redraw()
+  input.redraw()
   remember()
 }
 btn('export').onclick = async () => {
   beforeEdit()
   try {
-    await Promise.all(board.tree.all().map(controls.load))
-    const out = renderer?.export(prefs.paper)
-    if (!out) return
-    out.toBlob((blob) => {
-      out.width = out.height = 0
-      if (!blob) {
-        toast('Export failed')
-        return
-      }
-      const a = document.createElement('a')
-      a.href = URL.createObjectURL(blob)
-      a.download = 'Notebook-' + new Date().toISOString().slice(0, 10) + '.png'
-      a.click()
-      setTimeout(() => URL.revokeObjectURL(a.href), 60000)
-    })
+    const blob = await input.exportPNG()
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    a.download = 'Notebook-' + new Date().toISOString().slice(0, 10) + '.png'
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000)
   } catch {
     toast('Unable to export the board.')
   }
@@ -398,9 +233,19 @@ const shortcuts: Record<string, Tool> = {
   v: 'select',
   h: 'hand',
   e: 'eraser',
+  d: 'brush',
+  l: 'line',
+  r: 'box',
+  o: 'ellipse',
+  a: 'arrow',
 }
 window.addEventListener('keydown', (e) => {
-  if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement || input.busy)
+  if (
+    !input ||
+    e.target instanceof HTMLTextAreaElement ||
+    e.target instanceof HTMLInputElement ||
+    input.busy
+  )
     return
   const k = e.key.toLowerCase()
   if (e.metaKey || e.ctrlKey) {
@@ -412,8 +257,7 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.repeat) return
   if (k === 'escape') {
-    controls.unselect()
-    closePanels()
+    if (!closePanels()) controls.unselect()
   }
   if (e.code === 'Space') {
     space = true

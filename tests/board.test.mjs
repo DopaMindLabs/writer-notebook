@@ -1,7 +1,16 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Trace, STRIDE, cubic, hits, zoomAt, world, box, divisions } from '../src/ink.ts'
-import { Board, bounds, move } from '../src/board.ts'
+import {
+  Trace,
+  STRIDE,
+  cubic,
+  hits,
+  zoomAt,
+  world,
+  box,
+  divisions,
+} from '@dopamindlabs/drawing-engine'
+import { Board, bounds, move } from '@dopamindlabs/drawing-engine'
 
 const pen = { colour: '#232725', width: 4, opacity: 1 }
 
@@ -78,7 +87,7 @@ test('a dot, a translated stroke and a card can share the same history and index
   board.undo()
   board.edit([card], [])
   assert.equal(board.redoable, false)
-  assert.deepEqual(board.tree.all(), [dot])
+  assert.deepEqual(board.all(), [dot])
 })
 test('zoom keeps the world anchor under a moving pinch centre at both limits', () => {
   const camera = { x: -1e8, y: 1e8, zoom: 0.5 }

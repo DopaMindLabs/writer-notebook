@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { smoothCurve } from '../src/spline.ts'
+import { smoothCurve } from '@dopamindlabs/drawing-engine'
 
 test('the fit preserves dots, endpoints and deliberate corners', () => {
   const corner = [

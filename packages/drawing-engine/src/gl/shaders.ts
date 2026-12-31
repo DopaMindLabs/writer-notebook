@@ -41,7 +41,18 @@ precision highp float;
 flat in vec2 a;
 flat in vec2 b;
 flat in vec2 radii;
+uniform int tip;
+uniform vec2 grainOrigin;
+uniform vec2 size;
+uniform float scale;
 out vec4 outPixel;
+// Paper grain uses board coordinates. Adjacent tiles and the live preview
+// sample the same cells, including when the board crosses the origin.
+float grain(vec2 xy){
+  vec3 v=fract(xy.xyx*vec3(.1031,.1030,.0973));
+  v+=dot(v,v.yzx+33.33);
+  return fract((v.x+v.y)*v.z);
+}
 void main(){
   vec2 d=b-a;
   vec2 p=gl_FragCoord.xy-a;
@@ -57,6 +68,15 @@ void main(){
   float x=length(p-t*d);
   // Integrate both edges of a hairline when zoomed far out.
   float coverage=clamp(r+.5-x,0.,1.)-clamp(.5-r-x,0.,1.);
+  if(tip==1){
+    coverage*=1.-smoothstep(0.,max(.85,r),x);
+  }else if(tip==2){
+    vec2 xy=mod(grainOrigin+vec2(gl_FragCoord.x,size.y-gl_FragCoord.y)/scale,512.);
+    float fleck=grain(floor(xy*2.));
+    float tooth=grain(floor(xy));
+    float density=mix(.59,.12+.66*fleck+.28*tooth,smoothstep(.35,2.,scale));
+    coverage*=density*(1.-.72*smoothstep(.55,1.,x/max(.5,r)));
+  }
   outPixel=vec4(coverage);
 }`
 
@@ -111,23 +131,38 @@ precision highp float;
 uniform vec4 rect;
 uniform vec3 colour;
 uniform float thickness;
+uniform float opacity;
+uniform float fill;
 uniform int kind;
 out vec4 outPixel;
+float segment(vec2 p,vec2 a,vec2 b){
+ vec2 v=b-a;
+ return length(p-a-v*clamp(dot(p-a,v)/max(dot(v,v),.0001),0.,1.));
+}
 void main(){
- vec2 p=gl_FragCoord.xy-rect.xy;
- vec2 halfSize=rect.zw*.5;
- vec2 q=abs(p-halfSize);
- float r=thickness*.5;
- float d;
+ vec2 halfSize=max(.001*vec2(1.),rect.zw*.5);
+ vec2 p=gl_FragCoord.xy-rect.xy-halfSize;
+ vec2 q=abs(p);
+ float edge;
  if(kind==2){
-    vec2 axes=max(halfSize-r,vec2(.01));
-    vec2 u=q/axes;
-    d=abs(length(u)-1.)*length(axes*normalize(u+vec2(.0001)))-r;
+    vec2 u=q/halfSize;
+    float len=length(u);
+    edge=len<.0001?-min(halfSize.x,halfSize.y):(len-1.)*len/length(u/halfSize);
+ }else if(kind==3){
+    vec2 a=vec2(0.,halfSize.y),b=vec2(halfSize.x,-halfSize.y);
+    float d=min(segment(vec2(q.x,p.y),a,b),segment(vec2(q.x,p.y),b,vec2(0.,b.y)));
+    edge=2.*q.x/halfSize.x+p.y/halfSize.y<=1.?-d:d;
+ }else if(kind==4){
+    float d=segment(q,vec2(0.,halfSize.y),vec2(halfSize.x,0.));
+    edge=dot(q/halfSize,vec2(1.))<=1.?-d:d;
  }else{
-    vec2 delta=q-halfSize+2.*r;
-    float boxDist=length(max(delta,0.))+min(0.,max(delta.x,delta.y))-r;
-    d=kind==0?boxDist-r:abs(boxDist)-r;
+    float radius=min(thickness,min(halfSize.x,halfSize.y));
+    vec2 delta=q-halfSize+radius;
+    edge=length(max(delta,0.))+min(0.,max(delta.x,delta.y))-radius;
  }
- float alpha=clamp(.5-d,0.,1.);
+ // Combine outline and fill in one pass so translucent edges never double up.
+ float outer=clamp(.5-edge,0.,1.);
+ float inner=clamp(.5-edge-thickness,0.,1.);
+ float alpha=opacity*(outer-(1.-fill)*inner);
  outPixel=vec4(colour*alpha,alpha);
 }`

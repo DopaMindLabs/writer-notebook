@@ -14,21 +14,32 @@
 
 On a keyboard, use P for pen, B for pencil, M for highlighter, E for eraser, V for selection and H for hand. Hold Space to pan. Use ⌘/Ctrl + Z to undo and add Shift to redo.
 
+## Drawing tools
+
+Tap the paintbrush in the toolbar. **Brush pen** varies with pressure, **Monoline** keeps its width, **Airbrush** softens the edges and **Charcoal** adds grain. The six geometry tools draw lines, arrows, rectangles, ellipses, triangles and diamonds. Drag to draw several in a row. The separate Shapes button places one at the centre for immediate editing.
+
+- Choose outline, tint or solid before drawing. Turn on snapping or hold Shift for equal sides and 45° angles. Select an existing shape to cycle the fill or change its colour.
+- Tap the colour circle for the wheel. Drag across the wheel for hue and saturation, then set brightness and opacity with the side sliders. You can also type a hex colour.
+- Tap **Save** for Favourites, or **+** to create a named palette with the current colour. Choose a palette from the dropdown. Tap the edit icon to remove colours or rename or delete your own palettes.
+- Set thickness with the slider or enter a precise value. Pen, pencil, monoline and shape strokes go up to 100 px. The highlighter, brush pen, charcoal and eraser reach 160 px. Airbrush reaches 240 px. Tap the active eraser again to change its size.
+
 ## Storage and updates
 
-Each edit writes the changed objects to IndexedDB on this device. The board keeps its camera and tool preferences in local storage. This build starts a separate board and leaves earlier notebooks untouched. There is no account, cloud sync or live collaboration. Use one editing tab at a time. Clearing site data can remove your work.
+Each edit writes the changed objects to IndexedDB on this device. The board keeps its camera and tool preferences in local storage. Palettes stay in local storage on the same device. There is no account, cloud sync or live collaboration. Use one editing tab at a time. Clearing site data can remove your work.
 
 Export draws the entire board from the stored objects, including content outside the current view. The PNG is a flattened copy limited to 4,096 pixels per side and 12 megapixels. Imported pictures are limited to 2,048 pixels per side. If local saving fails, export before closing the tab.
 
 Production builds cache the app for offline launch. Online navigations request fresh HTML. Content hashes identify scripts and styles. Each Vercel deployment gets a new offline cache, checked against the HTML before activation. **Load update** in the notebook menu reloads when you choose. Updating does not require clearing site data.
 
-## Engine
+## Drawing engine
 
-The board uses TypeScript, WebGL 2, RBush for spatial queries and Lucide for interface icons. There is one rendering path for handwriting.
+Notebook uses [@dopamindlabs/drawing-engine](packages/drawing-engine/README.md) for all pen input, drawing, camera controls, spatial queries and history. The app supplies the Lucide toolbar, palette editor, selection UI and persistence. Run `npm run pack:engine` to build an installable ES module with types and a standalone example.
+
+The following paths are relative to `packages/drawing-engine/` unless stated otherwise.
 
 1. `src/input.ts` routes touch, mouse and pen events. It trims repeated coalesced samples, handles interrupted contacts and keeps pinch navigation separate from writing.
 2. `src/spline.ts` fits cubic curves at the original writing scale. `src/ink.ts` fits pressure separately and stores the curves with double-precision coordinates. Long strokes seal 64 spans at a time. Predicted points exist only in the live tip.
-3. `src/board.ts` indexes all objects and applies reversible edits. `src/storage.ts` saves each edit in one transaction. Imported pictures use encoded bytes to avoid WebKit file-storage failures.
+3. `src/board.ts` indexes all objects and applies reversible edits. The app’s `src/storage.ts` saves each edit in one transaction. Imported pictures use encoded bytes to avoid WebKit file-storage failures.
 4. `src/gl/` converts visible curves to camera-relative GPU data. It chooses the subdivision count from curvature and display scale. Instanced shaders draw antialiased, variable-width segments into a coverage mask. Each highlighter stroke blends once.
 5. The GPU keeps the board behind the active pen. Writing updates only the changed area. Panning and zooming reuse up to 32 tiles with a two-pixel border. The board model and decoded pictures still occupy memory as the document grows.
 

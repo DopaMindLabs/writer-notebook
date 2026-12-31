@@ -1,4 +1,4 @@
-import type { Point } from './ink.ts'
+import type { Point } from './ink.js'
 
 // A parametric cubic smoothing spline. Measure distance in CSS pixels at
 // capture, so uneven sample spacing and later pinches don't change the fit.

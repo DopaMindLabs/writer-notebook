@@ -1,6 +1,6 @@
-import type { BBox } from 'rbush'
-import { divisions, STRIDE, type Brush, type Part, width, height, overlaps, box } from '../ink.ts'
-import { Device, rgb, type Target, type Texture, type View } from './device.ts'
+import type { BBox } from '../ink.js'
+import { divisions, STRIDE, type Brush, type Part, width, height, overlaps, box } from '../ink.js'
+import { Device, rgb, type Target, type Texture, type View } from './device.js'
 
 // Bucket by the number of segments required on screen. A tight loop must
 // not force every straight span in the same batch to use that density.
@@ -45,6 +45,11 @@ export class Batch {
     }
     gl.bindVertexArray(null)
   }
+  dispose() {
+    this.device.release(this.scratch)
+    this.device.gl.deleteBuffer(this.buffer)
+    this.device.gl.deleteVertexArray(this.vao)
+  }
   resize(w: number, h: number) {
     this.device.release(this.scratch)
     this.scratch = this.device.target(w, h, true)
@@ -61,7 +66,7 @@ export class Batch {
       this.buckets[Math.ceil(Math.log2(steps))].push(d, k, v, steps)
     }
   }
-  paint(t: Target, rect: BBox, v: View) {
+  paint(t: Target, rect: BBox, v: View, brush: Brush) {
     const dev = this.device,
       gl = dev.gl
     dev.bind(t, rect)
@@ -71,6 +76,8 @@ export class Batch {
     const u = dev.mask()
     gl.uniform2f(u.size, t.w, t.h)
     gl.uniform1f(u.scale, v.scale)
+    gl.uniform1i(u.tip, brush.tip === 'soft' ? 1 : brush.tip === 'charcoal' ? 2 : 0)
+    if (brush.tip === 'charcoal') gl.uniform2f(u.grainOrigin, v.x % 512, v.y % 512)
     gl.bindVertexArray(this.vao)
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer)
     for (let i = 0; i < this.buckets.length; i++) {

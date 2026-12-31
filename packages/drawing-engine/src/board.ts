@@ -1,12 +1,13 @@
-import RBush, { type BBox } from 'rbush'
-import { empty, extend, width, height, hits, Trace, STRIDE, type Path, type Point } from './ink.ts'
+import RBush from 'rbush'
+import type { BBox } from './ink.js'
+import { empty, extend, width, height, hits, STRIDE, type Path, type Point } from './ink.js'
+
+import { connector, contains, type Shape, type Connector } from './figures.js'
 
 export type Card = { kind: 'note' | 'text'; text: string; colour: string }
-export type Shape = { kind: 'box' | 'ellipse'; colour: string }
-export type Arrow = Path & { kind: 'arrow'; start: Point; end: Point }
 export type Picture = { kind: 'image'; bytes: ArrayBuffer; mime: string }
 export type Item = BBox & { id: string; order: number } & (
-    ({ kind: 'ink' } & Path) | Card | Shape | Picture | Arrow
+    ({ kind: 'ink' } & Path) | Card | Shape | Picture | Connector
   )
 export type Edit = { before: Item[]; after: Item[] }
 export type Paper = 'blank' | 'dots' | 'lines' | 'grid'
@@ -16,40 +17,24 @@ export function bounds(items: BBox[]) {
   for (const item of items) extend(b, item)
   return b
 }
-// An arrow is an editable object with three straight spans. Use the same
-// antialiasing and precise hit testing as the pen, including at the tip.
-export function arrow(start: Point, end: Point, size: number, colour: string): Arrow & BBox {
-  const dx = end.x - start.x,
-    dy = end.y - start.y
-  const ratio = Math.min(0.32, (size * 6) / Math.max(0.001, Math.hypot(dx, dy)))
-  const brush = { colour, width: size, opacity: 1 }
-  const starts = [
-    start,
-    ...[-1, 1].map((side) => ({
-      x: end.x - (dx + side * dy * 0.72) * ratio,
-      y: end.y - (dy - side * dx * 0.72) * ratio,
-    })),
-  ]
-  const parts = starts.map((p) => {
-    const line = new Trace(brush, 1)
-    line.add({ ...p, p: 0.5 })
-    line.add({ ...end, p: 0.5 })
-    return line.tail()
-  })
-  return { kind: 'arrow', start, end, brush, parts, ...bounds(parts) }
-}
 export function move(item: Item, from: BBox, to: BBox): Item {
   const sx = width(to) / width(from),
     sy = height(to) / height(from)
   const x = (v: number) => to.minX + (v - from.minX) * sx
   const y = (v: number) => to.minY + (v - from.minY) * sy
   const rect = (b: BBox) => ({ minX: x(b.minX), minY: y(b.minY), maxX: x(b.maxX), maxY: y(b.maxY) })
-  if (item.kind === 'arrow') {
+  if ('start' in item) {
     const point = (p: Point) => ({ x: x(p.x), y: y(p.y) })
     return {
       ...item,
-      ...arrow(point(item.start), point(item.end), item.brush.width * sx, item.brush.colour),
+      ...connector(item.kind, point(item.start), point(item.end), {
+        ...item.brush,
+        width: item.brush.width * sx,
+      }),
     }
+  }
+  if ('thickness' in item && item.thickness !== undefined) {
+    return { ...item, ...rect(item), thickness: item.thickness * Math.min(sx, sy) }
   }
   if (item.kind !== 'ink') return { ...item, ...rect(item) }
   // Selection resizing is uniform so the ink scales with the board.
@@ -68,17 +53,28 @@ export function move(item: Item, from: BBox, to: BBox): Item {
 }
 
 export class Board {
-  readonly tree = new RBush<Item>()
+  private readonly tree = new RBush<Item>()
+  all() {
+    return this.tree.all()
+  }
+  get extent(): BBox {
+    const { minX, minY, maxX, maxY } = this.tree.toJSON()
+    return { minX, minY, maxX, maxY }
+  }
   private past: Edit[] = []
   private future: Edit[] = []
   private next = 0
-  constructor(items: Item[]) {
+  constructor(items: Item[] = []) {
     this.tree.load(items)
     for (const item of items) this.next = Math.max(this.next, item.order)
   }
   id() {
     return {
-      id: crypto.randomUUID(),
+      id:
+        crypto.randomUUID?.() ??
+        Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
+          b.toString(16).padStart(2, '0'),
+        ).join(''),
       order: (this.next = Math.max(this.next + 1, Date.now() * 1024)),
     }
   }
@@ -87,7 +83,11 @@ export class Board {
   }
   at(p: Point, r: number) {
     const list = this.visible({ minX: p.x - r, minY: p.y - r, maxX: p.x + r, maxY: p.y + r })
-    return list.reverse().filter((item) => !('parts' in item) || hits(item, p, r))
+    return list.reverse().filter((item) => {
+      if ('parts' in item) return hits(item, p, r)
+      if ('text' in item || item.kind === 'image') return true
+      return contains(item, p, r)
+    })
   }
   get undoable() {
     return this.past.length > 0

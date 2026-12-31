@@ -1,0 +1,28 @@
+name: Tag v0.2.0-alpha.1
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/tag-alpha.yml]
+
+permissions: {}
+
+jobs:
+  tag:
+    # Only the push that introduces this alpha can create its tag.
+    if: github.repository == 'DopaMindLabs/writer-notebook' && github.event.before == '05d00fc074719ab1516528a59a82f1dfca858d9d'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Verify the two packages and create the alpha tag once
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=0.2.0-alpha.1
+          for manifest in package.json packages/drawing-engine/package.json; do
+            actual=$(gh api "repos/$GITHUB_REPOSITORY/contents/$manifest?ref=$GITHUB_SHA" --jq .content | base64 --decode | jq -r .version)
+            test "$actual" = "$version"
+          done
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/v$version" -f sha="$GITHUB_SHA"

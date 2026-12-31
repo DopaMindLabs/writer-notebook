@@ -295,13 +295,11 @@ test('ink, sticky notes, text, shapes and images share editing, history and expo
     ctx.fillRect(0, 0, 100, 100)
     return c.toDataURL().split(',')[1]
   })
-  await page
-    .locator('#upload')
-    .setInputFiles({
-      name: 'swatch.png',
-      mimeType: 'image/png',
-      buffer: Buffer.from(image, 'base64'),
-    })
+  await page.locator('#upload').setInputFiles({
+    name: 'swatch.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(image, 'base64'),
+  })
   await expect.poll(async () => (await saved(page)).length).toBe(5)
   const initial = await saved(page)
   expect(initial.map((x) => x.kind)).toEqual(['ink', 'note', 'text', 'ellipse', 'image'])
@@ -583,4 +581,96 @@ test('an online launch ignores stale cached HTML and keeps local content', async
   await page.waitForSelector('body[data-ready]')
   await expect(page.locator('#build')).toHaveAttribute('data-version', version!)
   expect((await pixels(page, [[400, 400]]))[0][0]).toBeLessThan(80)
+})
+
+test('wheel, precise widths, favourites and custom palettes persist and recolour existing ink', async ({
+  page,
+}) => {
+  const tap = async (sel: string) => page.locator(sel).tap()
+  await tap('#colour')
+  await expect(page.locator('#width')).toHaveAttribute('max', '100')
+  const wheel = page.locator('#wheel')
+  await wheel.tap({ position: { x: 150, y: 87 } })
+  const colour = await page.locator('#hex').inputValue()
+  expect(colour).toMatch(/^#[A-F0-9]{6}$/)
+  expect(colour).not.toBe('#232725')
+  await page.locator('#hex').fill('#A2383F')
+  await page.locator('#size').fill('76.25')
+  await page.locator('#size').press('Enter')
+  await tap('#saveColour')
+  await expect(page.locator('#collection option:checked')).toHaveText('Favourites')
+  await tap('#newPalette')
+  await page.locator('#paletteTitle').fill('My inks')
+  await tap('#submitName')
+  await page.locator('#hex').fill('#14AE61')
+  await tap('#saveColour')
+  await tap('#doneColour')
+  await stroke(page, [
+    [300, 300],
+    [600, 300],
+  ])
+  expect((await pixels(page, [[500, 330]]))[0].slice(0, 3)).toEqual([20, 174, 97])
+  await page.reload()
+  await page.waitForSelector('body[data-ready]')
+  await tap('#colour')
+  await expect(page.locator('#size')).toHaveValue('76.25')
+  await expect(page.locator('#collection option:checked')).toHaveText('My inks')
+  await expect(page.locator('#swatches button')).toHaveCount(2)
+  await tap('#doneColour')
+  await tap('button[data-tool=select]')
+  await page.touchscreen.tap(400, 300)
+  await tap('#tint')
+  await tap('#swatches button:first-child')
+  expect((await pixels(page, [[500, 330]]))[0].slice(0, 3)).toEqual([162, 56, 63])
+  await tap('#undo')
+  expect((await pixels(page, [[500, 330]]))[0].slice(0, 3)).toEqual([20, 174, 97])
+})
+
+test('custom brushes shade the surface and drag tools commit individual editable figures', async ({
+  page,
+}) => {
+  const tap = async (sel: string) => page.locator(sel).tap()
+  await tap('#draw')
+  await tap('[data-brush=soft]')
+  await stroke(page, [
+    [120, 260],
+    [800, 260],
+  ])
+  const [middle, edge] = await pixels(page, [
+    [515, 260],
+    [515, 278],
+  ])
+  expect(edge[0]).toBeGreaterThan(middle[0] + 35)
+  await tap('#draw')
+  await tap('[data-brush=charcoal]')
+  await stroke(page, [
+    [120, 320],
+    [810, 320],
+  ])
+  await tap('#draw')
+  await tap('[data-fill=solid]')
+  await tap('#snap')
+  await tap('[data-draw=diamond]')
+  await drag(page, 180, 380, 100, 60)
+  await drag(page, 500, 500, -64, -80)
+  await tap('#draw')
+  await tap('[data-draw=line]')
+  await drag(page, 600, 515, 150, -7)
+  expect((await saved(page)).map((r) => r.kind)).toEqual([
+    'ink',
+    'ink',
+    'diamond',
+    'diamond',
+    'line',
+  ])
+  await page.reload()
+  await page.waitForSelector('body[data-ready]')
+  const [centre, corner, shaft] = await pixels(page, [
+    [230, 430],
+    [183, 383],
+    [701, 515],
+  ])
+  expect(centre[0]).toBeLessThan(75)
+  expect(corner[0]).toBeGreaterThan(170)
+  expect(shaft[0]).toBeLessThan(85)
 })

@@ -1,6 +1,6 @@
-import type { BBox } from 'rbush'
-import { box, width, height, type Point } from '../ink.ts'
-import * as shader from './shaders.ts'
+import type { BBox } from '../ink.js'
+import { box, width, height, type Point } from '../ink.js'
+import * as shader from './shaders.js'
 
 type GL = WebGL2RenderingContext
 export type Target = { w: number; h: number; fb: WebGLFramebuffer | null }
@@ -44,10 +44,17 @@ function program(gl: GL, frag: string, vert = shader.triangle) {
     const name = gl.getActiveUniform(p, i)!.name
     u[name] = gl.getUniformLocation(p, name)!
   }
-  return () => {
-    gl.useProgram(p)
-    return u
-  }
+  return Object.assign(
+    () => {
+      gl.useProgram(p)
+      return u
+    },
+    {
+      dispose() {
+        gl.deleteProgram(p)
+      },
+    },
+  )
 }
 export class Device {
   readonly gl: GL
@@ -67,6 +74,11 @@ export class Device {
     gl.disable(gl.DITHER)
     gl.enable(gl.SCISSOR_TEST)
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true)
+  }
+  dispose() {
+    this.gl.useProgram(null)
+    for (const shader of [this.paper, this.object, this.image, this.mask, this.apply])
+      shader.dispose()
   }
   texture() {
     const gl = this.gl,

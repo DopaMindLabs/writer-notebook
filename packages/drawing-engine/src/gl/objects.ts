@@ -1,6 +1,6 @@
-import type { Item } from '../board.ts'
-import { width, height, clamp } from '../ink.ts'
-import { Device, pixels, rgb, type Target, type View } from './device.ts'
+import type { Item } from '../board.js'
+import { width, height, clamp } from '../ink.js'
+import { Device, pixels, rgb, type Target, type View } from './device.js'
 type Decal = Extract<Item, { kind: 'note' | 'text' | 'image' }>
 type Entry = { texture: WebGLTexture; level: number; area: number }
 export const NOTE = 220,
@@ -65,6 +65,9 @@ export class Objects {
     this.dev = dev
     this.images = images
   }
+  dispose() {
+    for (const id of this.cache.keys()) this.evict(id)
+  }
   private evict(id: string) {
     const hit = this.cache.get(id)!
     this.area -= hit.area
@@ -108,7 +111,7 @@ export class Objects {
     if (src instanceof HTMLCanvasElement) src.width = src.height = 0
     return texture
   }
-  draw(t: Target, v: View, item: Exclude<Item, { kind: 'ink' | 'arrow' }>) {
+  draw(t: Target, v: View, item: Exclude<Item, { kind: 'ink' | 'arrow' | 'line' }>) {
     const dev = this.dev,
       gl = dev.gl
     const x = (item.minX - v.x) * v.scale,
@@ -123,8 +126,18 @@ export class Objects {
       const u = dev.object()
       gl.uniform4f(u.rect, x, t.h - y - h, w, h)
       gl.uniform3f(u.colour, ...rgb(item.colour))
-      gl.uniform1i(u.kind, item.kind === 'note' ? 0 : item.kind === 'box' ? 1 : 2)
-      gl.uniform1f(u.thickness, Math.max(1, Math.min(w, h) * 0.019))
+      gl.uniform1i(u.kind, { note: 0, box: 1, ellipse: 2, triangle: 3, diamond: 4 }[item.kind])
+      const stroke = 'thickness' in item ? item.thickness : undefined
+      const fill = 'fill' in item ? item.fill : undefined
+      gl.uniform1f(
+        u.thickness,
+        stroke !== undefined ? stroke * v.scale : Math.max(1, Math.min(w, h) * 0.019),
+      )
+      gl.uniform1f(u.opacity, 'opacity' in item ? (item.opacity ?? 1) : 1)
+      gl.uniform1f(
+        u.fill,
+        item.kind === 'note' || fill === 'solid' ? 1 : fill === 'tint' ? 0.22 : 0,
+      )
       gl.drawArrays(gl.TRIANGLES, 0, 3)
     }
     if (item.kind === 'note' || item.kind === 'text' || item.kind === 'image') {

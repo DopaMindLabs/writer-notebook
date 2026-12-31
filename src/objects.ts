@@ -1,9 +1,31 @@
-import { Board, bounds, move, arrow, type Card, type Item, type Shape } from './board.ts'
-import { world, box, clamp, width, height, distance, overlaps, type Point } from './ink.ts'
-import { camera, btn, el, field, choose, papers, pigments, closePanels, toast } from './tools.ts'
-import { NOTE, TEXT, fontSize, typeface } from './gl/objects.ts'
-import type { Gesture } from './input.ts'
-import type { BBox } from 'rbush'
+import { Board, bounds, move, type Card, type Item } from '@dopamindlabs/drawing-engine'
+import { connector, figure, isClosed, isFigureKind } from '@dopamindlabs/drawing-engine'
+import {
+  world,
+  box,
+  clamp,
+  width,
+  height,
+  distance,
+  overlaps,
+  type Point,
+} from '@dopamindlabs/drawing-engine'
+import {
+  camera,
+  btn,
+  el,
+  field,
+  choose,
+  papers,
+  pigments,
+  closePanels,
+  toast,
+  prefs,
+  editColour,
+} from './tools.ts'
+import { NOTE, TEXT, fontSize, typeface } from '@dopamindlabs/drawing-engine'
+import type { Gesture } from '@dopamindlabs/drawing-engine'
+import type { BBox } from '@dopamindlabs/drawing-engine'
 
 export type Host = {
   board: Board
@@ -11,7 +33,6 @@ export type Host = {
   edit: (before: Item[], after: Item[]) => void
   hide: (items: Item[]) => void
   float: (items: Item[]) => void
-  ready: (item: Item) => void
 }
 const focus = () => ({ x: innerWidth / 2, y: innerHeight / 2 })
 const centre = (w: number, h: number, p = focus()) => {
@@ -55,7 +76,7 @@ export function objects(host: Host) {
   let lastTap: { item: Item; time: number } | undefined
   let editing: { card: Card & BBox; original?: Item } | undefined
   function outline(b: BBox, range = false, items: Item[] = []) {
-    const a = items.length === 1 && items[0].kind === 'arrow' ? items[0] : undefined
+    const a = items.length === 1 && 'start' in items[0] ? items[0] : undefined
     frame.classList.toggle('arrow', !!a)
     for (const [id, p] of [
       ['handle', a?.end],
@@ -80,6 +101,7 @@ export function objects(host: Host) {
     const one = selected.length === 1 ? selected[0] : undefined
     btn('edit').hidden = one?.kind !== 'text' && one?.kind !== 'note'
     btn('tint').hidden = !one || one.kind === 'image'
+    btn('fill').hidden = !one || !isClosed(one.kind)
     actions.hidden = false
     const x = clamp(
       (r.minX + r.maxX - actions.offsetWidth) / 2,
@@ -204,7 +226,7 @@ export function objects(host: Host) {
     const start = world(camera, point(e))
     const old = selected,
       b = bounds(old)
-    const a = old.length === 1 && old[0].kind === 'arrow' ? old[0] : undefined
+    const a = old.length === 1 && 'start' in old[0] ? old[0] : undefined
     const head = a && distance(a.end, start) * camera.zoom < 18
     const tail = a && distance(a.start, start) * camera.zoom < 18
     const resize =
@@ -241,7 +263,7 @@ export function objects(host: Host) {
           const from = head ? a.start : moved,
             to = head ? moved : a.end
           if (distance(from, to) * camera.zoom < 10) return
-          const next = { ...a, ...arrow(from, to, a.brush.width, a.brush.colour) }
+          const next = { ...a, ...connector(a.kind, from, to, a.brush) }
           after = [next]
           host.float(after)
           outline(next, false, after)
@@ -251,8 +273,7 @@ export function objects(host: Host) {
             0.05,
             100,
           )
-          const stretch =
-            active.length === 1 && (active[0].kind === 'box' || active[0].kind === 'ellipse')
+          const stretch = active.length === 1 && isClosed(active[0].kind)
           const w = stretch ? Math.max(16 / camera.zoom, width(area) + dx) : width(area) * scale
           const h = stretch ? Math.max(16 / camera.zoom, height(area) + dy) : height(area) * scale
           const target = resize
@@ -289,13 +310,24 @@ export function objects(host: Host) {
   }
   btn('tint').onclick = () => {
     const item = selected[0]
-    const colours = item.kind === 'note' ? papers : pigments
-    const cycle = (v: string) => colours[(colours.indexOf(v) + 1) % colours.length]
-    if (item.kind === 'image') return
-    const next =
-      'brush' in item
-        ? { ...item, brush: { ...item.brush, colour: cycle(item.brush.colour) } }
-        : { ...item, colour: cycle(item.colour) }
+    if (!item || item.kind === 'image') return
+    const current = 'brush' in item ? item.brush.colour : item.colour
+    editColour(current, (colour) => {
+      if (colour === current || selected[0] !== item) return
+      const next =
+        'brush' in item ? { ...item, brush: { ...item.brush, colour } } : { ...item, colour }
+      host.edit([item], [next])
+      select([next])
+    })
+  }
+  btn('fill').onclick = () => {
+    const item = selected[0]
+    if (!item || 'brush' in item || 'text' in item || item.kind === 'image') return
+    const fill = 'fill' in item ? item.fill : undefined
+    const next: Item = {
+      ...item,
+      fill: fill === 'tint' ? 'solid' : fill === 'solid' ? 'none' : 'tint',
+    }
     host.edit([item], [next])
     select([next])
   }
@@ -314,26 +346,25 @@ export function objects(host: Host) {
     host.edit(selected, after)
     select(after)
   }
+  // The Insert menu creates a selected object instantly. The drawing
+  // palette keeps its tool active for successive drags.
   for (const button of document.querySelectorAll<HTMLButtonElement>('[data-shape]')) {
     button.onclick = () => {
-      const kind = button.dataset.shape as Shape['kind'] | 'arrow'
-      const z = camera.zoom
-      if (kind === 'arrow') {
-        const p = world(camera, focus())
-        insert({
-          ...board.id(),
-          ...arrow({ x: p.x - 90 / z, y: p.y }, { x: p.x + 90 / z, y: p.y }, 2.5 / z, pigments[0]),
-        })
-      } else insert({ ...board.id(), ...centre(180 / z, 124 / z), kind, colour: pigments[0] })
-    }
-  }
-  async function load(item: Item) {
-    if (item.kind !== 'image' || host.images.has(item.bytes)) return
-    try {
-      host.images.set(item.bytes, await decode(new Blob([item.bytes], { type: item.mime })))
-      host.ready(item)
-    } catch {
-      toast('Unable to load an image')
+      const kind = button.dataset.shape!
+      if (!isFigureKind(kind)) return
+      const z = camera.zoom,
+        p = world(camera, focus())
+      const halfHeight = isClosed(kind) ? 62 / z : 0
+      const made = figure(
+        kind,
+        { x: p.x - 90 / z, y: p.y - halfHeight },
+        { x: p.x + 90 / z, y: p.y + halfHeight },
+        { ...prefs.brushes[kind], width: prefs.brushes[kind].width / z },
+        prefs.fill,
+        false,
+        z,
+      )
+      if (made) insert({ ...board.id(), ...made })
     }
   }
   async function image(file: File, p?: Point) {
@@ -398,7 +429,6 @@ export function objects(host: Host) {
     unselect,
     show,
     selectGesture,
-    load,
     finishEditor,
     get editing() {
       return !!editing

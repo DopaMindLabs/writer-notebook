@@ -1,0 +1,31 @@
+{
+  "name": "@dopamindlabs/drawing-engine",
+  "description": "Portable WebGL 2 drawing engine for infinite boards",
+  "version": "0.2.0-alpha.1",
+  "type": "module",
+  "license": "UNLICENSED",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "example.html",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "scripts": {
+    "build": "vite build && tsc -p tsconfig.json",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "rbush": "4.0.1",
+    "@types/rbush": "4.0.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.6"
+  }
+}

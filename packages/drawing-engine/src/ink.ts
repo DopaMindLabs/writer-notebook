@@ -1,10 +1,11 @@
-import type { BBox } from 'rbush'
-import { smoothCurve } from './spline.ts'
+export type BBox = { minX: number; minY: number; maxX: number; maxY: number }
+import { smoothCurve } from './spline.js'
 
 export type Point = { x: number; y: number }
 export type Camera = Point & { zoom: number }
 export type Sample = Point & { p: number }
-export type Brush = { colour: string; width: number; opacity: number }
+export type BrushTip = 'brush' | 'monoline' | 'soft' | 'charcoal'
+export type Brush = { colour: string; width: number; opacity: number; tip?: BrushTip }
 export type Part = BBox & { data: Float64Array }
 export type Path = { brush: Brush; parts: Part[] }
 export const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
@@ -39,6 +40,8 @@ export const STRIDE = 12
 const BLOCK = 64,
   OVERLAP = 48
 function radius(p: Sample, b: Brush) {
+  if (b.tip === 'monoline') return b.width * 0.5
+  if (b.tip === 'brush') return b.width * (0.045 + 0.91 * p.p)
   return b.width * (0.16 + 0.68 * p.p)
 }
 function slope(a: number, b: number, c: number) {

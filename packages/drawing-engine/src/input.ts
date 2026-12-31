@@ -1,6 +1,7 @@
-import { distance, world, zoomAt, type Camera, type Point } from './ink.ts'
+import { distance, world, zoomAt, type Camera, type Point } from './ink.js'
 
 export type Gesture = {
+  cancelOnInterrupt?: boolean
   sample: (p: PointerEvent) => void
   preview?: (event: PointerEvent) => void
   end: (cancel: boolean) => void
@@ -11,7 +12,6 @@ type Host = {
   navigate: () => void
   save: () => void
 }
-const pos = (e: PointerEvent | Touch | WheelEvent) => ({ x: e.clientX, y: e.clientY })
 const pressed = (e: PointerEvent) => e.pressure > 0 && !!(e.buttons & 33)
 
 // Safari may deliver a suffix of the previous Pencil batch again. Keep
@@ -37,6 +37,22 @@ function overlap(previous: PointerEvent[], batch: PointerEvent[]) {
 
 export function listen(canvas: HTMLCanvasElement, host: Host) {
   const c = host.camera
+  const events = new AbortController()
+  const { signal } = events
+  let rect = canvas.getBoundingClientRect()
+  // Cache layout while a stroke arrives. Coalesced samples use the same
+  // content-box transform as ordinary events, even in a scrolled page.
+  let local = { x: 0, y: 0, sx: 1, sy: 1 }
+  function measure() {
+    rect = canvas.getBoundingClientRect()
+    const sx = rect.width ? canvas.offsetWidth / rect.width : 1
+    const sy = rect.height ? canvas.offsetHeight / rect.height : 1
+    local = { x: rect.left + canvas.clientLeft / sx, y: rect.top + canvas.clientTop / sy, sx, sy }
+  }
+  function pos(e: PointerEvent | Touch | WheelEvent) {
+    return { x: (e.clientX - local.x) * local.sx, y: (e.clientY - local.y) * local.sy }
+  }
+  window.addEventListener('scroll', measure, { capture: true, passive: true, signal })
   let active: { id: number; kind: string; gesture: Gesture; previous: PointerEvent[] } | undefined
   let ignoreUntil = 0
   const fingers = new Map<number, Point>()
@@ -75,6 +91,7 @@ export function listen(canvas: HTMLCanvasElement, host: Host) {
   }
   function contacts(e: TouchEvent) {
     if (e.cancelable) e.preventDefault()
+    if (e.type === 'touchstart') measure()
     if (active && active.kind !== 'touch') return
     const direct = Array.from(e.targetTouches).filter(
       (t) => !('touchType' in t) || t.touchType !== 'stylus',
@@ -97,9 +114,10 @@ export function listen(canvas: HTMLCanvasElement, host: Host) {
     else navigate()
   }
   for (const name of ['touchstart', 'touchmove', 'touchend', 'touchcancel'] as const)
-    canvas.addEventListener(name, contacts, { passive: false })
+    canvas.addEventListener(name, contacts, { passive: false, signal })
 
   function start(e: PointerEvent) {
+    measure()
     e.preventDefault()
     const touch = e.pointerType === 'touch',
       pen = e.pointerType === 'pen'
@@ -134,41 +152,48 @@ export function listen(canvas: HTMLCanvasElement, host: Host) {
       action.preview?.(e)
     }
   }
-  canvas.addEventListener('pointerdown', start)
-  canvas.addEventListener('pointermove', (e) => {
-    const recover = e.pointerType === 'pen' && pressed(e) && (!active || active.kind === 'touch')
-    if (recover) start(e)
-    if (nativeTouches) return
-    if (fingers.has(e.pointerId)) fingers.set(e.pointerId, pos(e))
-    if (active?.id !== e.pointerId) {
-      if (pan && fingers.has(e.pointerId)) navigate()
-      return
-    }
-    if (active.kind === 'pen' && !e.buttons && !e.pressure) {
-      finish()
-      return
-    }
-    const samples = e.getCoalescedEvents?.()
-    const batch = samples?.length ? samples : [e]
-    if (batch.some((v, i) => i > 0 && batch[i - 1].timeStamp > v.timeStamp))
-      batch.sort((a, b) => a.timeStamp - b.timeStamp)
-    const skip = overlap(active.previous, batch)
-    if (skip === batch.length) return
-    active.previous = batch
-    let added = false
-    for (let i = skip; i < batch.length; i++) {
-      if (recover && !pressed(batch[i])) continue
-      active.gesture.sample(batch[i])
-      added = true
-    }
-    if (recover && !added) active.gesture.sample(e)
-    active.gesture.preview?.(e)
-  })
+  canvas.addEventListener('pointerdown', start, { signal })
+  canvas.addEventListener(
+    'pointermove',
+    (e) => {
+      const recover = e.pointerType === 'pen' && pressed(e) && (!active || active.kind === 'touch')
+      if (recover) start(e)
+      if (nativeTouches) return
+      if (fingers.has(e.pointerId)) fingers.set(e.pointerId, pos(e))
+      if (active?.id !== e.pointerId) {
+        if (pan && fingers.has(e.pointerId)) navigate()
+        return
+      }
+      if (active.kind === 'pen' && !e.buttons && !e.pressure) {
+        finish()
+        return
+      }
+      const samples = e.getCoalescedEvents?.()
+      const batch = samples?.length ? samples : [e]
+      if (batch.some((v, i) => i > 0 && batch[i - 1].timeStamp > v.timeStamp))
+        batch.sort((a, b) => a.timeStamp - b.timeStamp)
+      const skip = overlap(active.previous, batch)
+      if (skip === batch.length) return
+      active.previous = batch
+      let added = false
+      for (let i = skip; i < batch.length; i++) {
+        if (recover && !pressed(batch[i])) continue
+        active.gesture.sample(batch[i])
+        added = true
+      }
+      if (recover && !added) active.gesture.sample(e)
+      active.gesture.preview?.(e)
+    },
+    { signal },
+  )
   function end(e: PointerEvent) {
     if (nativeTouches) return
     if (active?.id === e.pointerId) {
       if (e.type === 'pointerup') active.gesture.sample(e)
-      finish(e.type === 'pointercancel' && active.kind !== 'pen')
+      finish(
+        (e.type === 'pointercancel' && active.kind !== 'pen') ||
+          (e.type !== 'pointerup' && active.gesture.cancelOnInterrupt),
+      )
     }
     if (fingers.delete(e.pointerId) && pan) {
       anchor()
@@ -176,20 +201,21 @@ export function listen(canvas: HTMLCanvasElement, host: Host) {
     }
   }
   for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'] as const)
-    canvas.addEventListener(name, end)
+    canvas.addEventListener(name, end, { signal })
   for (const name of ['pointerup', 'pointercancel'] as const)
     window.addEventListener(
       name,
       (e) => {
         if (e.target !== canvas && (active?.id === e.pointerId || fingers.has(e.pointerId))) end(e)
       },
-      true,
+      { capture: true, signal },
     )
   canvas.addEventListener(
     'wheel',
     (e) => {
       e.preventDefault()
       if (active) return
+      measure()
       const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1
       if (e.ctrlKey || e.metaKey)
         zoomAt(c, world(c, pos(e)), pos(e), c.zoom * Math.exp(-unit * e.deltaY * 0.008))
@@ -200,21 +226,32 @@ export function listen(canvas: HTMLCanvasElement, host: Host) {
       host.navigate()
       host.save()
     },
-    { passive: false },
+    { passive: false, signal },
   )
-  canvas.oncontextmenu = (e) => e.preventDefault()
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault(), { signal })
   function suspend() {
     finish()
     reset()
     host.save()
   }
-  window.addEventListener('blur', suspend)
-  window.addEventListener('pagehide', suspend)
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) suspend()
-  })
+  window.addEventListener('blur', suspend, { signal })
+  window.addEventListener('pagehide', suspend, { signal })
+  document.addEventListener(
+    'visibilitychange',
+    () => {
+      if (document.hidden) suspend()
+    },
+    { signal },
+  )
   return {
     finish,
+    pos,
+    measure,
+    destroy() {
+      events.abort()
+      finish(true)
+      reset()
+    },
     get busy() {
       return !!active || !!pan
     },

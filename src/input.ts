@@ -31,6 +31,7 @@ interface Options {
   settings: WritingSettings
   // The renderer comparison can supply the same unfiltered samples to both views.
   smoothPen?: boolean
+  onPenStroke?: (points: number, skipped: number) => void
   book: Notebook
   commit: (change: Change, freshInk?: Stroke) => void
   refresh: (sheet: boolean) => void
@@ -45,12 +46,37 @@ type Gesture = {
   kind: string
   tool: Pen | 'eraser'
   points: Sample[]
+  previous: PointerEvent[]
+  skipped: number
   prediction?: Sample
   colour: string
   width: number
 }
 function pos(e: PointerEvent | WheelEvent | Touch) {
   return { x: e.clientX, y: e.clientY }
+}
+
+// A batch can start with the tail of the previous one. Replaying it draws
+// a chord back across the curve. Use time, never direction, to trim history.
+function replayedPrefix(previous: PointerEvent[], batch: PointerEvent[]) {
+  const last = previous.at(-1)
+  if (!last || batch[0].timeStamp > last.timeStamp) return 0
+  let start = 0
+  while (start < batch.length && batch[start].timeStamp < last.timeStamp) start++
+  // Several real positions can share a rounded timestamp. Only skip an
+  // exact overlap at the boundary, preserving new turns within that tick.
+  let end = start
+  while (end < batch.length && batch[end].timeStamp === last.timeStamp) end++
+  for (let n = Math.min(end - start, previous.length); n > 0; n--) {
+    let i = 0
+    for (; i < n; i++) {
+      const a = previous[previous.length - n + i],
+        b = batch[start + i]
+      if (a.timeStamp !== b.timeStamp || a.clientX !== b.clientX || a.clientY !== b.clientY) break
+    }
+    if (i === n) return start + n
+  }
+  return start
 }
 
 export function attachInput(opts: Options) {
@@ -131,15 +157,36 @@ export function attachInput(opts: Options) {
       return
     }
     if (distance < 0.15) return
+    // A lift can contribute one last position with zero pressure. Carry the
+    // last measured force into the filter, not its already filtered output.
+    const raw = e.pressure || (e.type === 'pointerup' ? (active.previous.at(-1)?.pressure ?? 0) : 0)
     const pressure =
       settings.pressure && active.kind === 'pen'
-        ? e.pressure > 0
-          ? clamp(e.pressure, 0.01, 1)
+        ? raw > 0
+          ? clamp(raw, 0.01, 1)
           : (last?.p ?? 0.35)
         : 0.5
     const mix = 0.32 + 0.33 * Math.min(distance / 5, 1)
     points.push({ ...p, p: last ? last.p + mix * (pressure - last.p) : pressure })
     if (active.kind === 'pen' && opts.smoothPen !== false) smoothTail(points, camera.zoom)
+  }
+  function move(g: Gesture, e: PointerEvent, recover: boolean) {
+    // The parent summarises the batch. Appending it as another point can
+    // send the tip back to an earlier position, even with no overlap.
+    const events = e.getCoalescedEvents?.()
+    const batch = events?.length ? events : [e]
+    if (batch.some((p, i) => i > 0 && p.timeStamp < batch[i - 1].timeStamp))
+      batch.sort((a, b) => a.timeStamp - b.timeStamp)
+    const start = replayedPrefix(g.previous, batch)
+    g.skipped += start
+    if (start === batch.length) return false
+    g.previous = batch
+    for (let i = start; i < batch.length; i++) {
+      if (!recover || inContact(batch[i])) sample(batch[i])
+    }
+    // A missed down can leave only hover samples before the pressed parent.
+    if (recover && !g.points.length) sample(e)
+    return true
   }
   // Limit a browser-supplied prediction to a short forward extension. It is
   // kept outside the samples that are indexed, saved and used for undo.
@@ -187,6 +234,7 @@ export function attachInput(opts: Options) {
     } else if (!cancel && g.points.length) {
       const s = finish(book.allocateId(), g.tool, g.colour, g.width, g.points)
       opts.commit(book.edit({ add: [s], remove: [] }), s)
+      if (g.kind === 'pen') opts.onPenStroke?.(g.points.length, g.skipped)
     } else opts.refresh(false)
   }
   // Use the full touch list for a pinch, even if Safari cancels a pointer.
@@ -271,8 +319,17 @@ export function attachInput(opts: Options) {
     }
     const tool = pen && (e.button === 5 || e.buttons & 32) ? 'eraser' : settings.tool
     const ink = tool === 'eraser' ? settings.nibs.pen : settings.nibs[tool]
-    active = { id: e.pointerId, kind: e.pointerType, tool, points: [], ...ink }
+    active = {
+      id: e.pointerId,
+      kind: e.pointerType,
+      tool,
+      points: [],
+      previous: [],
+      skipped: 0,
+      ...ink,
+    }
     if (e.type === 'pointerdown') {
+      active.previous.push(e)
       sample(e)
       opts.refresh(tool === 'eraser')
     }
@@ -291,9 +348,7 @@ export function attachInput(opts: Options) {
         finishGesture()
         return
       }
-      const events = e.getCoalescedEvents?.() ?? []
-      for (const input of events) if (!recover || inContact(input)) sample(input)
-      sample(e)
+      if (!move(active, e, recover)) return
       if (active.kind === 'pen' && active.tool !== 'eraser') predict(active, e)
       opts.refresh(active.tool === 'eraser')
       return

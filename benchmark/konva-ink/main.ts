@@ -13,6 +13,7 @@ const container = document.querySelector<HTMLDivElement>('#surface')!
 const canvas = document.querySelector<HTMLCanvasElement>('#ink')!
 const guide = document.getElementById('guide')!
 const scale = document.getElementById('scale')!
+const samples = document.getElementById('samples')!
 guide
   .querySelector('path')!
   .setAttribute('d', examples.logic.strokes.map(([path]) => path).join(' '))
@@ -88,6 +89,7 @@ function commit(change?: Change, fresh?: Stroke) {
   button('undo').disabled = !book.canUndo
   button('redo').disabled = !book.canRedo
   button('clear').disabled = !Number.isFinite(book.index.toJSON().minX)
+  if (button('clear').disabled) samples.hidden = true
 }
 const input = attachInput({
   canvas,
@@ -98,6 +100,10 @@ const input = attachInput({
   refresh,
   commit,
   smoothPen: false,
+  onPenStroke(points, skipped) {
+    samples.textContent = `Last stroke · ${points} ${points === 1 ? 'point' : 'points'} · ${skipped} ${skipped === 1 ? 'repeat' : 'repeats'} skipped`
+    samples.hidden = false
+  },
   onStylus() {
     settings.penOnly = true
   },

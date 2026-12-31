@@ -126,3 +126,74 @@ test('the same curve survives a 64x pinch and switching between renderers', asyn
   await max.tap()
   expect(await inkAt(page, 512, 384)).toBe(true)
 })
+
+test('overlapping pen batches match a single pass in both views after zooming in', async ({
+  page,
+}) => {
+  await page.goto(trial)
+  await page.waitForSelector('body[data-ready]')
+  const results = await page.evaluate(async () => {
+    const canvas = document.querySelector('#ink')!
+    const frame = () => new Promise(requestAnimationFrame)
+    const click = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!.click()
+    function pen(type: string, i: number, time = i) {
+      const angle = -1.24 + (2.48 * i) / 32
+      const e = new PointerEvent('pointer' + type, {
+        pointerId: 7,
+        pointerType: 'pen',
+        clientX: 512 + 55 * Math.sin(angle),
+        clientY: 384 + 55 * (1 - Math.cos(angle)),
+        pressure: type === 'up' ? 0 : 0.6,
+        buttons: type === 'up' ? 0 : 1,
+      })
+      // Four different positions per rounded timestamp.
+      Object.defineProperty(e, 'timeStamp', { value: 1000 + 16 * Math.ceil(time / 4) })
+      return e
+    }
+    function draw(replay: boolean) {
+      canvas.dispatchEvent(pen('down', 0))
+      if (replay) {
+        for (let i = 4; i <= 32; i += 4) {
+          const batch = []
+          for (let k = Math.max(1, i - 7); k <= i; k++) batch.push(pen('move', k))
+          // The summary is an earlier position in this batch.
+          const e = pen('move', i - 3, i)
+          Object.defineProperty(e, 'getCoalescedEvents', { value: () => batch })
+          canvas.dispatchEvent(e)
+        }
+      } else {
+        for (let i = 1; i <= 32; i++) canvas.dispatchEvent(pen('move', i))
+      }
+      canvas.dispatchEvent(pen('up', 32, 33))
+    }
+    const pixels = (engine: string) => {
+      click('[data-engine=' + engine + ']')
+      const paper = document.querySelector<HTMLCanvasElement>('#surface canvas')!
+      return paper.getContext('2d')!.getImageData(200, 320, 1648, 820).data
+    }
+    const reference: Record<string, Uint8ClampedArray> = {}
+    const matches: Record<string, boolean> = {}
+    for (const replay of [false, true]) {
+      click('[data-zoom="0.125"]')
+      draw(replay)
+      click('[data-zoom="1"]')
+      await frame()
+      for (const engine of ['konva', 'canvas']) {
+        const data = pixels(engine)
+        if (!replay) {
+          const centre = 4 * (448 * 1648 + 824)
+          if (data[centre] > 150 || data[centre + 3] < 110)
+            throw new Error('Empty ' + engine + ' arc')
+          reference[engine] = data
+        } else matches[engine] = data.every((v, i) => v === reference[engine][i])
+      }
+      if (!replay) {
+        click('#clear')
+        await frame()
+      }
+    }
+    return matches
+  })
+  await expect(page.locator('#samples')).toHaveText('Last stroke · 33 points · 28 repeats skipped')
+  expect(results).toEqual({ konva: true, canvas: true })
+})

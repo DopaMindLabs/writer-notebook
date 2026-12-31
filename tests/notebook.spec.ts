@@ -37,6 +37,22 @@ test('write at once, erase across tiles, undo and recover from local storage', a
   await page.locator('#undo').tap()
   await expect.poll(() => inkAt(page)).toBe(true)
 })
+async function savedInk(page: Page) {
+  return page.evaluate(
+    () =>
+      new Promise<{ points: { x: number; p: number }[] }[]>((resolve, reject) => {
+        const req = indexedDB.open('writer-notebook')
+        req.onerror = () => reject(req.error)
+        req.onsuccess = () => {
+          const read = req.result.transaction('ink').objectStore('ink').getAll()
+          read.onsuccess = () => resolve(read.result)
+          read.onerror = () => reject(read.error)
+          req.result.close()
+        }
+      }),
+  )
+}
+
 test('coalesced pressure and a resting palm produce a single variable-width stroke', async ({
   page,
 }) => {
@@ -75,21 +91,56 @@ test('coalesced pressure and a resting palm produce a single variable-width stro
   })
   await expect.poll(() => inkAt(page)).toBe(true)
   await expect(page.locator('#pen-only')).toBeChecked()
-  const records = await page.evaluate(
-    () =>
-      new Promise<any[]>((resolve, reject) => {
-        const req = indexedDB.open('writer-notebook')
-        req.onsuccess = () => {
-          const read = req.result.transaction('ink').objectStore('ink').getAll()
-          read.onsuccess = () => resolve(read.result)
-          read.onerror = () => reject(read.error)
-        }
-      }),
-  )
+  const records = await savedInk(page)
   expect(records).toHaveLength(1)
   expect(records[0].points).toHaveLength(5)
   expect(records[0].points[0].p).toBeLessThan(0.2)
   expect(records[0].points[4].p).toBeGreaterThan(0.9)
+})
+
+test('saved ink ignores repeated history but keeps a real reversal and the next tap', async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    const canvas = document.querySelector('#ink')!
+    const pen = (type: string, time: number, x: number, pressed = type !== 'up') => {
+      const e = new PointerEvent('pointer' + type, {
+        pointerId: 7,
+        pointerType: 'pen',
+        clientX: x,
+        clientY: 240,
+        buttons: pressed ? 1 : 0,
+        pressure: pressed ? 0.6 : 0,
+      })
+      Object.defineProperty(e, 'timeStamp', { value: time })
+      return e
+    }
+    const move = (parent: PointerEvent, ...batch: PointerEvent[]) => {
+      Object.defineProperty(parent, 'getCoalescedEvents', { value: () => batch })
+      canvas.dispatchEvent(parent)
+    }
+    const point = (t: number) => pen('move', t, 200 + t * 30)
+    canvas.dispatchEvent(pen('down', 0, 200))
+    move(point(3), point(1), point(2), point(3))
+    move(pen('move', 5, 290), point(2), point(4), point(3), point(5))
+    move(point(3), point(2), point(3))
+    move(pen('move', 7, 290), point(5), pen('move', 6, 320), pen('move', 7, 290))
+    canvas.dispatchEvent(pen('up', 8, 280))
+    // Missing down. The only batched sample was hover before contact.
+    move(pen('move', 10, 500), pen('move', 9, 420, false))
+    canvas.dispatchEvent(pen('up', 11, 500))
+  })
+  const strokes = await savedInk(page)
+  expect(strokes.map((s) => s.points.map((p) => p.x))).toEqual([
+    [200, 230, 260, 290, 320, 350, 320, 290, 280],
+    [500],
+  ])
+  await page.reload()
+  // The quadratic through the turn has control x=350, endpoints x=335
+  // and a tip at x=342.5. Check the ink just inside the tip.
+  await expect.poll(() => inkAt(page, 341)).toBe(true)
+  expect(await inkAt(page, 420)).toBe(false)
+  expect(await inkAt(page, 500)).toBe(true)
 })
 for (const menuOpen of [false, true]) {
   const start = menuOpen ? 'with settings open' : 'on the page'

@@ -1,4 +1,4 @@
-name: Tag v0.2.0-alpha.1
+name: Tag v0.1.0-alpha.1
 
 on:
   push:
@@ -9,20 +9,35 @@ permissions: {}
 
 jobs:
   tag:
-    # Only the push that introduces this alpha can create its tag.
-    if: github.repository == 'DopaMindLabs/writer-notebook' && github.event.before == '05d00fc074719ab1516528a59a82f1dfca858d9d'
+    # Only the push correcting the original alpha can retag it.
+    if: github.repository == 'DopaMindLabs/writer-notebook' && github.event.before == 'ca39634f9504769896b5fa0ef491cbf7ee65b14d'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Verify the two packages and create the alpha tag once
+      - name: Verify the release and replace the original alpha tag
         env:
           GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          version=0.2.0-alpha.1
-          for manifest in package.json packages/drawing-engine/package.json; do
-            actual=$(gh api "repos/$GITHUB_REPOSITORY/contents/$manifest?ref=$GITHUB_SHA" --jq .content | base64 --decode | jq -r .version)
-            test "$actual" = "$version"
+          repo="repos/$GITHUB_REPOSITORY"
+          version=0.1.0-alpha.1
+          manifest_version() {
+            gh api "$repo/contents/$1?ref=$2" --jq .content | base64 --decode | jq -er .version
+          }
+          for file in package.json packages/drawing-engine/package.json src-tauri/tauri.conf.json; do
+            test "$(manifest_version "$file" "$GITHUB_SHA")" = "$version"
           done
-          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/v$version" -f sha="$GITHUB_SHA"
+          # The previous commit is pinned above. Only replace its own version tag.
+          old="tags/v$(manifest_version package.json "$PREVIOUS")"
+          new="tags/v$version"
+          test "$old" != "$new"
+          test "$(gh api "$repo/git/ref/$old" --jq .object.sha)" = "$PREVIOUS"
+          gh api --method POST "$repo/git/refs" -f ref="refs/$new" -f sha="$GITHUB_SHA"
+          test "$(gh api "$repo/git/ref/$new" --jq .object.sha)" = "$GITHUB_SHA"
+
+          # A lease prevents deletion if anyone has moved the old tag.
+          git init --quiet --bare "$RUNNER_TEMP/alpha.git"
+          git -C "$RUNNER_TEMP/alpha.git" -c 'credential.helper=!gh auth git-credential' push \
+            --force-with-lease="refs/$old:$PREVIOUS" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" ":refs/$old"

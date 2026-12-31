@@ -7,7 +7,7 @@ An interactive WebGL 2 canvas for handwriting, sketching and vector shapes. The 
 With Node 24, run `npm ci --include=dev` and `npm run pack:engine` at the repository root. Install the resulting local archive in a separate app.
 
 ```sh
-npm install ./dopamindlabs-drawing-engine-0.2.0-alpha.1.tgz
+npm install ./dopamindlabs-drawing-engine-0.1.0-alpha.1.tgz
 ```
 
 For a standalone example, serve the installed directory over HTTP with `python3 -m http.server 8080 --bind 127.0.0.1 --directory node_modules/@dopamindlabs/drawing-engine` and open [example.html](http://127.0.0.1:8080/example.html). The same page runs from this workspace after building the package.

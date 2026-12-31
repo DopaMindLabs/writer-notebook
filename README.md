@@ -14,6 +14,12 @@ On iPad, open the deployed URL in Safari, use **Share → Add to Home Screen**, 
 
 Open **…** to see the build number and reload the app. When a new release is ready, **Reload** changes to **Load update**. The app waits for you to choose when to reload, so it never interrupts writing. Reloading starts a new undo history.
 
+### Compare Konva and Canvas 2D
+
+Open the [ink comparison](https://writer-notebook.vercel.app/benchmark/konva-ink/). Write once, pinch to zoom and switch views to compare the same strokes. The 12.5%, 100% and 800% buttons let you jump between scales. When zooming in, the button centres on the nearest visible ink. Undo, redo, the eraser and clear work across both views.
+
+The practice sheet starts in Konva. It keeps strokes in memory until you reload or leave and never opens the notebook database. Both views use a fixed 2.25-unit pen and skip the notebook's extra smoothing, so they receive the same positions. Konva draws a line with tension 0.35 and round joins. The Canvas 2D view uses the notebook's quadratic outlines and tiled renderer. The regular notebook keeps its pressure response and smoothing.
+
 ### Check missed Pencil strokes
 
 Open [Try Pencil](https://writer-notebook.vercel.app/benchmark/handwriting/#pencil) and write “logic” on the ruled area. Lift after each letter and dot the “i” separately. Expect six pen downs, six pen ups and six strokes. If a letter goes missing, compare these counts. The test keeps your handwriting in memory and never opens your notebook.

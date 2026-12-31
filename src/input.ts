@@ -29,6 +29,8 @@ interface Options {
   canvas: HTMLCanvasElement
   camera: Camera
   settings: WritingSettings
+  // The renderer comparison can supply the same unfiltered samples to both views.
+  smoothPen?: boolean
   book: Notebook
   commit: (change: Change, freshInk?: Stroke) => void
   refresh: (sheet: boolean) => void
@@ -137,7 +139,7 @@ export function attachInput(opts: Options) {
         : 0.5
     const mix = 0.32 + 0.33 * Math.min(distance / 5, 1)
     points.push({ ...p, p: last ? last.p + mix * (pressure - last.p) : pressure })
-    if (active.kind === 'pen') smoothTail(points, camera.zoom)
+    if (active.kind === 'pen' && opts.smoothPen !== false) smoothTail(points, camera.zoom)
   }
   // Limit a browser-supplied prediction to a short forward extension. It is
   // kept outside the samples that are indexed, saved and used for undo.

@@ -3,6 +3,9 @@ import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } fro
 import { resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
 
+// Vercel serves both /benchmark/name and /benchmark/name/. Resolve each
+// build's assets from its own directory regardless of the incoming URL.
+const assetBase = (name) => `/benchmark/${name}/`
 const sizes = {}
 const root = resolve('.bench'),
   output = resolve('dist/benchmark')
@@ -16,7 +19,7 @@ for (const name of ['canvas', 'ogl', 'konva', 'pixi', 'pixi-gl', 'pixi-app', 'pi
   await build({
     root,
     configFile: false,
-    base: './',
+    base: assetBase(name),
     logLevel: 'error',
     build: { outDir: path, target: 'es2022', emptyOutDir: true },
   })
@@ -40,7 +43,7 @@ for (const name of ['handwriting', 'konva-ink']) {
   await build({
     root: resolve('benchmark/' + name),
     configFile: false,
-    base: './',
+    base: assetBase(name),
     logLevel: 'error',
     build: { outDir: output + '/' + name, target: 'safari16', emptyOutDir: true },
   })

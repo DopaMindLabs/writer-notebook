@@ -1,148 +1,201 @@
-import RBush, { type BBox } from 'rbush'
+import type { BBox } from 'rbush'
+import { smoothCurve } from './spline.ts'
 
-export type Pen = 'pen' | 'pencil' | 'marker'
-export type Tool = Pen | 'eraser' | 'hand'
-export type Paper = 'lined' | 'dots' | 'plain'
 export type Point = { x: number; y: number }
-export type Sample = Point & { p: number }
 export type Camera = Point & { zoom: number }
-export type Stroke = BBox & {
-  id: number
-  pen: Pen
-  colour: string
-  width: number
-  points: Sample[]
+export type Sample = Point & { p: number }
+export type Brush = { colour: string; width: number; opacity: number }
+export type Part = BBox & { data: Float64Array }
+export type Path = { brush: Brush; parts: Part[] }
+export const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
+export const distance = (a: Point, b: Point) => Math.hypot(b.x - a.x, b.y - a.y)
+export const world = (c: Camera, p: Point) => ({ x: c.x + p.x / c.zoom, y: c.y + p.y / c.zoom })
+export function zoomAt(c: Camera, anchor: Point, p: Point, scale: number) {
+  c.zoom = clamp(scale, 0.125, 8)
+  c.x = anchor.x - p.x / c.zoom
+  c.y = anchor.y - p.y / c.zoom
 }
-export type Change = { add: Stroke[]; remove: Stroke[] }
-export const clamp = (x: number, low: number, high: number) => Math.min(high, Math.max(low, x))
-
-// Keep the paper coordinate under the pointer fixed as the camera moves.
-export function world(c: Camera, s: Point): Point {
-  return { x: c.x + s.x / c.zoom, y: c.y + s.y / c.zoom }
+export function empty(): BBox {
+  return { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity }
 }
-
-export function zoomAt(c: Camera, anchor: Point, screen: Point, zoom: number) {
-  c.zoom = clamp(zoom, 0.125, 8)
-  c.x = anchor.x - screen.x / c.zoom
-  c.y = anchor.y - screen.y / c.zoom
+export function extend(a: BBox, b: BBox) {
+  a.minX = Math.min(a.minX, b.minX)
+  a.minY = Math.min(a.minY, b.minY)
+  a.maxX = Math.max(a.maxX, b.maxX)
+  a.maxY = Math.max(a.maxY, b.maxY)
+  return a
 }
+export const overlaps = (a: BBox, b: BBox) =>
+  a.minX <= b.maxX && a.minY <= b.maxY && a.maxX >= b.minX && a.maxY >= b.minY
+export function box(x: number, y: number, w: number, h: number): BBox {
+  return { minX: x, minY: y, maxX: x + w, maxY: y + h }
+}
+export const width = (b: BBox) => b.maxX - b.minX
+export const height = (b: BBox) => b.maxY - b.minY
 
-// Smooth small deviations perpendicular to the stroke, measured in screen
-// pixels. Never hold the tip back, average endpoints or cut across reversals.
-export const SMOOTHING_WINDOW = 3
-export function smoothTail(points: Sample[], zoom: number) {
-  const end = points.length - 1
-  for (let i = end - 1; i >= Math.max(1, end - SMOOTHING_WINDOW); i--) {
-    const a = points[i - 1],
-      b = points[i],
-      c = points[i + 1]
-    const dx = c.x - a.x,
-      dy = c.y - a.y
-    const length2 = dx * dx + dy * dy
-    if (!length2) continue
-    const t = ((b.x - a.x) * dx + (b.y - a.y) * dy) / length2
-    if (t <= 0 || t >= 1) continue
-    const ex = a.x + t * dx - b.x,
-      ey = a.y + t * dy - b.y
-    const error = Math.hypot(ex, ey) * zoom
-    if (error >= 1.5) continue
-    const mix = 0.55 * Math.min(1, (1.5 - error) / 0.9, 5 / (Math.sqrt(length2) * zoom))
-    b.x += mix * ex
-    b.y += mix * ey
-    b.p += mix * (a.p + t * (c.p - a.p) - b.p)
-  }
+// Each segment is a cubic centreline and a cubic radius. The shader works
+// in local pixel coordinates, while the document retains double precision.
+export const STRIDE = 12
+const BLOCK = 64,
+  OVERLAP = 48
+function radius(p: Sample, b: Brush) {
+  return b.width * (0.16 + 0.68 * p.p)
+}
+function slope(a: number, b: number, c: number) {
+  const u = b - a,
+    v = c - b
+  return u * v > 0 ? (2 * u * v) / (u + v) : 0
 }
 
-export function bounds(points: Sample[], width: number, from = 0, to = points.length): BBox {
-  let minX = Infinity,
-    minY = Infinity,
-    maxX = -Infinity,
-    maxY = -Infinity
-  for (let i = from; i < to; i++) {
-    const { x, y } = points[i]
-    minX = Math.min(minX, x)
-    minY = Math.min(minY, y)
-    maxX = Math.max(maxX, x)
-    maxY = Math.max(maxY, y)
-  }
-  return {
-    minX: minX - width,
-    minY: minY - width,
-    maxX: maxX + width,
-    maxY: maxY + width,
-  }
-}
-
-export function finish(
-  id: number,
-  pen: Pen,
-  colour: string,
-  width: number,
+function fit(
   points: Sample[],
-): Stroke {
-  return { id, pen, colour, width, points, ...bounds(points, width) }
+  zoom: number,
+  brush: Brush,
+  first: number,
+  end: number,
+  previous?: Part,
+  prediction?: Sample,
+): Part {
+  const begin = Math.max(0, first - OVERLAP)
+  const curve = smoothCurve(points.slice(begin, Math.min(points.length, end + OVERLAP + 1)), zoom)
+  const count = Math.max(1, end - first + (prediction ? 1 : 0))
+  const data = new Float64Array(count * STRIDE)
+  const bounds = empty()
+  const r = (i: number) => radius(points[clamp(i, 0, points.length - 1)], brush)
+  for (let n = 0; n < count; n++) {
+    const i = first + n,
+      j = (i - begin) * 6,
+      k = n * STRIDE
+    if (i < end) {
+      for (let v = 0; v < 8; v++) data[k + v] = curve[j + v]
+    } else {
+      const a = points[i],
+        b = prediction ?? a
+      for (let d = 0; d < 4; d++) {
+        data[k + 2 * d] = a.x + ((b.x - a.x) * d) / 3
+        data[k + 2 * d + 1] = a.y + ((b.y - a.y) * d) / 3
+      }
+    }
+    if (n === 0 && previous) {
+      // Overlapping fits share a knot. Carry the adjacent handle with it.
+      const last = previous.data
+      for (let axis = 0; axis < 2; axis++) {
+        const target = last[last.length - 6 + axis]
+        data[2 + axis] += target - data[axis]
+        data[axis] = target
+      }
+    }
+    const a = r(i),
+      b = r(i + 1)
+    data[k + 8] = a
+    data[k + 9] = a + slope(r(i - 1), a, b) / 3
+    data[k + 10] = b - slope(a, b, r(i + 2)) / 3
+    data[k + 11] = b
+    const pad = Math.max(a, b)
+    for (let d = 0; d < 8; d += 2) {
+      const x = data[k + d],
+        y = data[k + d + 1]
+      bounds.minX = Math.min(bounds.minX, x - pad)
+      bounds.minY = Math.min(bounds.minY, y - pad)
+      bounds.maxX = Math.max(bounds.maxX, x + pad)
+      bounds.maxY = Math.max(bounds.maxY, y + pad)
+    }
+  }
+  return { ...bounds, data }
 }
 
-function segmentDistanceSquared(p: Point, a: Point, b: Point) {
-  const x = b.x - a.x,
-    y = b.y - a.y
-  const t = clamp(((p.x - a.x) * x + (p.y - a.y) * y) / (x * x + y * y || 1), 0, 1)
-  return (p.x - a.x - t * x) ** 2 + (p.y - a.y - t * y) ** 2
+// Bound the live fit independently of stroke length. A prediction only
+// extends the unfinished end and never enters a sealed block.
+export class Trace {
+  readonly points: Sample[] = []
+  readonly fixed: Part[] = []
+  prediction?: Sample
+  readonly brush: Brush
+  private readonly zoom: number
+  private realTail?: Part
+  constructor(brush: Brush, zoom: number) {
+    this.brush = { ...brush }
+    this.zoom = zoom
+  }
+  add(p: Sample) {
+    this.realTail = undefined
+    this.points.push(p)
+    const start = this.fixed.length * BLOCK
+    if (this.points.length - 1 === start + BLOCK + OVERLAP) {
+      this.fixed.push(
+        fit(this.points, this.zoom, this.brush, start, start + BLOCK, this.fixed.at(-1)),
+      )
+    }
+  }
+  tail(predicted = true) {
+    const guess = predicted ? this.prediction : undefined
+    // Pen-up often has exactly the same position as the last frame.
+    if (!guess && this.realTail) return this.realTail
+    const part = fit(
+      this.points,
+      this.zoom,
+      this.brush,
+      this.fixed.length * BLOCK,
+      this.points.length - 1,
+      this.fixed.at(-1),
+      guess,
+    )
+    if (!guess) this.realTail = part
+    return part
+  }
+  finish(): Path {
+    return { brush: this.brush, parts: [...this.fixed, this.tail(false)] }
+  }
 }
 
-export function touches(s: Stroke, p: Point, radius: number) {
-  const r2 = (radius + s.width / 2) ** 2
-  for (let i = 0; i < s.points.length; i++) {
-    if (segmentDistanceSquared(p, s.points[i], s.points[Math.max(0, i - 1)]) <= r2) return true
+export function cubic(d: Float64Array, k: number, step: number, t: number) {
+  const s = 1 - t
+  return (
+    s * s * s * d[k] +
+    3 * s * s * t * d[k + step] +
+    3 * s * t * t * d[k + 2 * step] +
+    t * t * t * d[k + 3 * step]
+  )
+}
+
+// Maximal second derivative gives a screen-space chord error <= |B''|/(8 n²).
+export function divisions(d: Float64Array, i: number, scale: number, tolerance = 0.1) {
+  let peak = 0
+  for (let j = 0; j < 2; j++) {
+    const k = i + j * 2
+    peak = Math.max(
+      peak,
+      Math.hypot(d[k] - 2 * d[k + 2] + d[k + 4], d[k + 1] - 2 * d[k + 3] + d[k + 5]) +
+        Math.abs(d[i + 8 + j] - 2 * d[i + 9 + j] + d[i + 10 + j]),
+    )
+  }
+  return clamp(Math.ceil(Math.sqrt((0.75 * peak * scale) / tolerance)), 1, 128)
+}
+
+export function hits(path: Path, p: Point, r: number) {
+  const area = box(p.x - r, p.y - r, 2 * r, 2 * r)
+  for (const part of path.parts) {
+    if (!overlaps(part, area)) continue
+    const d = part.data
+    for (let k = 0; k < d.length; k += STRIDE) {
+      const count = divisions(d, k, 1, Math.min(r * 0.15, 0.35))
+      let x = d[k],
+        y = d[k + 1],
+        w = d[k + 8]
+      for (let j = 1; j <= count; j++) {
+        const xx = cubic(d, k, 2, j / count),
+          yy = cubic(d, k + 1, 2, j / count),
+          ww = cubic(d, k + 8, 1, j / count)
+        const dx = xx - x,
+          dy = yy - y
+        const t = clamp(((p.x - x) * dx + (p.y - y) * dy) / (dx * dx + dy * dy || 1), 0, 1)
+        if ((p.x - x - t * dx) ** 2 + (p.y - y - t * dy) ** 2 <= (r + w + t * (ww - w)) ** 2)
+          return true
+        x = xx
+        y = yy
+        w = ww
+      }
+    }
   }
   return false
-}
-
-export class Notebook {
-  readonly index = new RBush<Stroke>()
-  private past: Change[] = []
-  private future: Change[] = []
-  nextId = 1
-  constructor(strokes: Stroke[] = []) {
-    this.index.load(strokes)
-    for (const s of strokes) this.nextId = Math.max(s.id + 1, this.nextId)
-  }
-  // Give simultaneous tabs independent IDs. Existing strokes still sort below new ink.
-  allocateId() {
-    const stamp = Date.now() * 1024 + Math.floor(Math.random() * 1024)
-    this.nextId = Math.max(stamp, this.nextId)
-    return this.nextId++
-  }
-  inBox(box: BBox) {
-    return this.index.search(box).sort((a, b) => a.id - b.id)
-  }
-  get canUndo() {
-    return this.past.length > 0
-  }
-  get canRedo() {
-    return this.future.length > 0
-  }
-  private apply(change: Change) {
-    for (const s of change.remove) this.index.remove(s)
-    if (change.add.length) this.index.load(change.add)
-    return change
-  }
-  edit(change: Change) {
-    this.future = []
-    this.past.push(change)
-    if (this.past.length > 100) this.past.shift()
-    return this.apply(change)
-  }
-  undo() {
-    const change = this.past.pop()
-    if (!change) return
-    this.future.push(change)
-    return this.apply({ add: change.remove, remove: change.add })
-  }
-  redo() {
-    const change = this.future.pop()
-    if (!change) return
-    this.past.push(change)
-    return this.apply(change)
-  }
 }

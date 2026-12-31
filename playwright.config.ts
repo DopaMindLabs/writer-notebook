@@ -3,13 +3,19 @@ export default defineConfig({
   testDir: './tests',
   testMatch: '*.spec.ts',
   workers: 2,
+  timeout: 60000,
   use: { baseURL: 'http://127.0.0.1:4173', viewport: { width: 1024, height: 768 }, hasTouch: true },
   projects: [
     {
       name: 'chromium',
       use: {
         browserName: 'chromium',
-        launchOptions: { executablePath: process.env.CHROMIUM_PATH },
+        launchOptions: {
+          executablePath: process.env.CHROMIUM_PATH,
+          args: process.env.SWIFTSHADER
+            ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']
+            : [],
+        },
       },
     },
     {

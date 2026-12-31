@@ -2,8 +2,8 @@
 <html lang="en-GB">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-    <meta name="theme-color" content="#fbfaf6" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#faf9f6" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Notebook" />
     <title>Writer Notebook</title>
@@ -13,106 +13,150 @@
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <main id="page" aria-label="Notebook">
-      <canvas id="paper" aria-hidden="true"></canvas>
-      <canvas
-        id="ink"
-        aria-label="Writing surface. Write with a pen or finger. Use two fingers to move and zoom."
-      ></canvas>
-      <div id="rubber" hidden></div>
-    </main>
-    <nav id="dock" aria-label="Writing tools">
-      <button id="fold" title="Hide tools" aria-label="Hide tools">
-        <i data-lucide="panel-left-close"></i>
-      </button>
-      <div id="tools">
-        <span class="rule"></span>
-        <button data-tool="pen" title="Pen · P" aria-label="Pen" aria-pressed="true">
-          <i data-lucide="pen-tool"></i>
-        </button>
-        <button data-tool="pencil" title="Pencil · B" aria-label="Pencil">
-          <i data-lucide="pencil"></i>
-        </button>
-        <button data-tool="marker" title="Highlighter · H" aria-label="Highlighter">
-          <i data-lucide="highlighter"></i>
-        </button>
-        <button data-tool="eraser" title="Stroke eraser · E" aria-label="Stroke eraser">
-          <i data-lucide="eraser"></i>
-        </button>
-        <button
-          id="swatch"
-          aria-label="Ink colour and thickness"
-          aria-controls="palette"
-          title="Ink colour and thickness"
-        >
-          <span></span>
-        </button>
-        <span class="rule"></span>
-        <button data-tool="hand" title="Move · Space" aria-label="Move">
-          <i data-lucide="hand"></i>
-        </button>
-        <button id="undo" aria-label="Undo" title="Undo" disabled>
-          <i data-lucide="undo-2"></i>
-        </button>
-        <button id="redo" aria-label="Redo" title="Redo" disabled>
-          <i data-lucide="redo-2"></i>
-        </button>
-        <span class="rule"></span>
-        <button
-          id="more"
-          title="Notebook settings"
-          aria-label="Notebook settings"
-          aria-controls="menu"
-        >
-          <i data-lucide="ellipsis"></i>
+    <canvas
+      id="board"
+      aria-label="Infinite writing board. Write with a stylus or finger. Pinch to zoom."
+    ></canvas>
+    <div id="rubber" hidden></div>
+    <div id="selection" hidden>
+      <div id="handle"></div>
+      <div id="tail"></div>
+    </div>
+    <div id="actions" class="bar" hidden>
+      <button id="edit" aria-label="Edit text"><i data-lucide="square-pen"></i></button>
+      <button id="tint" aria-label="Cycle colour"><i data-lucide="palette"></i></button>
+      <button id="copy" aria-label="Duplicate"><i data-lucide="copy"></i></button>
+      <button id="raise" aria-label="Bring to front"><i data-lucide="bring-to-front"></i></button>
+      <button id="remove" aria-label="Delete selection"><i data-lucide="trash-2"></i></button>
+    </div>
+    <textarea
+      id="editor"
+      hidden
+      aria-label="Write text"
+      placeholder="Type here…"
+      spellcheck="true"
+    ></textarea>
+    <header id="top">
+      <div class="bar" id="home">
+        <button id="more" aria-controls="menu" aria-label="Board settings">
+          <svg viewBox="0 0 26 26" width="25" height="25" aria-hidden="true">
+            <rect x="3" y="2" width="20" height="22" rx="4" fill="#255b4e" />
+            <path stroke="#a3c8b7" stroke-width="1.25" d="M8 3v20" />
+            <path fill="#f3d9a8" d="M14 2v10l2.5-2 2.5 2V2Z" />
+          </svg>
+          <span>Notebook</span><i data-lucide="chevron-down"></i>
         </button>
       </div>
+      <div class="bar" id="history">
+        <button id="undo" aria-label="Undo" disabled><i data-lucide="undo-2"></i></button>
+        <button id="redo" aria-label="Redo" disabled><i data-lucide="redo-2"></i></button>
+      </div>
+    </header>
+    <nav class="bar" id="dock" aria-label="Board tools">
+      <button data-tool="select" aria-label="Select and move">
+        <i data-lucide="mouse-pointer-2"></i>
+      </button>
+      <button data-tool="hand" aria-label="Pan"><i data-lucide="hand"></i></button>
+      <span class="divider"></span>
+      <button data-tool="pen" aria-label="Pen" class="nib" aria-pressed="true">
+        <svg viewBox="0 0 30 55" aria-hidden="true">
+          <path fill="var(--pigment)" d="M13.5 12V6Q15 1 16.5 6V12Z" />
+          <path d="M11 18l2-9h4l2 9Z" fill="#8e9595" />
+          <path fill="#e1e4e3" d="m13 10-1 7h3v-7Z" />
+          <path d="M6.5 32 11 16h8l4.5 16v23h-17Z" fill="#353b3b" stroke="#262b2c" />
+          <path fill="#626968" d="m8 32 4-15h2l-1 15v23H8Z" />
+          <path fill="#161c1d" d="m18 17 4 15v23h-3V32l-2-15Z" />
+          <path fill="var(--pigment)" d="M6 32h18v6H6z" />
+          <path stroke="#c1c6c4" d="M6 31h18M6 38h18" />
+        </svg>
+      </button>
+      <button data-tool="pencil" aria-label="Pencil" class="nib">
+        <svg viewBox="0 0 30 55" aria-hidden="true">
+          <path fill="#e0b48d" d="M7 25 15 3l8 22v30H7Z" />
+          <path fill="#f3d6af" d="m8 24 7-21 2 22Z" />
+          <path fill="var(--pigment)" d="m12 11 3-9 3 9Z" />
+          <path fill="#d49031" d="M7 25q3-6 5-2 3-6 6 0 2-4 5 2v30H7Z" />
+          <path fill="#f9c960" d="M12 23q3-6 6 0v32h-6Z" />
+          <path fill="#ecaa3e" d="M7 25q3-6 5-2v32H7Z" />
+        </svg>
+      </button>
+      <button data-tool="marker" aria-label="Highlighter" class="nib">
+        <svg viewBox="0 0 30 55" aria-hidden="true">
+          <path fill="var(--pigment)" d="M9 17V9l12-5v13Z" />
+          <path fill="#3e4646" d="M7 14h16v6l3 9v26H4V29l3-9Z" />
+          <path fill="#69706e" d="M9 16h4l-2 13H6Z" />
+          <path fill="var(--pigment)" d="M4 28h22v27H4Z" />
+          <path stroke="#fff9" stroke-width="4" d="M9 29v26" />
+          <path stroke="#47351f35" stroke-width="3" d="M24 28v27" />
+        </svg>
+      </button>
+      <button data-tool="eraser" aria-label="Eraser" class="nib">
+        <svg viewBox="0 0 30 55" aria-hidden="true">
+          <rect x="5" y="10" width="20" height="45" rx="4" fill="#e89690" stroke="#be7a77" />
+          <path d="M6 25V14q0-3 3-3h10v14Z" fill="#f7b2aa" />
+          <path fill="#dde2de" stroke="#8c9794" d="M4 25h22v30H4Z" />
+          <path fill="#f3f5f2" d="M5 26h15v29H5z" />
+          <path stroke="#87948d" d="M5 30h20M5 33h20" />
+        </svg>
+      </button>
+      <button id="colour" aria-controls="palette" aria-label="Ink colour and thickness">
+        <span></span>
+      </button>
+      <span class="divider"></span>
+      <button id="note" aria-label="Sticky note"><i data-lucide="sticky-note"></i></button>
+      <button id="text" aria-label="Text"><i data-lucide="type"></i></button>
+      <button id="shape" aria-controls="shapes" aria-label="Shapes">
+        <i data-lucide="shapes"></i>
+      </button>
+      <button id="photo" aria-label="Add image"><i data-lucide="image-plus"></i></button>
+      <input id="upload" type="file" accept="image/*" hidden />
     </nav>
+    <div class="bar" id="focusbar">
+      <button id="focus" aria-label="Hide tools"><i data-lucide="maximize"></i></button>
+    </div>
+    <div class="bar" id="zoom">
+      <button id="out" aria-label="Zoom out"><i data-lucide="minus"></i></button>
+      <button id="actual" aria-label="Actual size">100%</button>
+      <button id="in" aria-label="Zoom in"><i data-lucide="plus"></i></button>
+      <span class="divider"></span>
+      <button id="fit" aria-label="Fit board"><i data-lucide="scan"></i></button>
+    </div>
+    <section id="menu" class="panel" aria-label="Board settings" hidden>
+      <h2>Paper</h2>
+      <div id="patterns">
+        <button data-paper="blank">Blank</button><button data-paper="dots">Dots</button
+        ><button data-paper="lines">Lines</button><button data-paper="grid">Grid</button>
+      </div>
+      <label>Draw with finger<input type="checkbox" id="finger" role="switch" /></label>
+      <label>Pen pressure<input type="checkbox" id="pressure" role="switch" /></label>
+      <hr />
+      <button id="export"><i data-lucide="download"></i>Export PNG</button>
+      <button id="clear"><i data-lucide="trash-2"></i><span>Clear board</span></button>
+      <hr />
+      <div class="status">
+        <span id="storage">Saved on this device</span><button id="reload">Reload</button>
+      </div>
+      <small>WebGL 2 · <span id="build" data-version="__NOTEBOOK_BUILD__"></span></small>
+    </section>
     <section id="palette" class="panel" aria-label="Ink" hidden>
-      <header>
-        <h2 id="toolName">Pen</h2>
-        <button class="close" aria-label="Close"><i data-lucide="x"></i></button>
-      </header>
-      <div id="colours"></div>
-      <label for="width">Thickness <output id="width-value"></output></label>
+      <h2 id="brush">Pen</h2>
+      <div id="swatches"></div>
+      <label for="width">Thickness <output id="size"></output></label>
       <input id="width" type="range" min="0.5" max="10" step=".25" />
       <div id="preview"><span></span></div>
-      <label for="pressure"
-        >Pen pressure <input type="checkbox" id="pressure" role="switch" checked
-      /></label>
     </section>
-    <section id="menu" class="panel" aria-label="Notebook settings" hidden>
-      <header>
-        <h2>Notebook</h2>
-        <button class="close" aria-label="Close"><i data-lucide="x"></i></button>
-      </header>
-      <div id="paper-options">
-        <button data-paper="plain"><span></span>Blank</button>
-        <button data-paper="lined"><span></span>Lines</button>
-        <button data-paper="dots"><span></span>Dots</button>
-      </div>
-      <label for="pen-only"
-        >Stylus only <input type="checkbox" id="pen-only" role="switch"
-      /></label>
-      <div id="zoom-row">
-        <button id="out" aria-label="Zoom out"><i data-lucide="minus"></i></button
-        ><button id="zoom" title="Actual size">100%</button
-        ><button id="in" aria-label="Zoom in"><i data-lucide="plus"></i></button
-        ><button id="fit" aria-label="Fit all writing" title="Fit all writing">
-          <i data-lucide="scan"></i>
-        </button>
-      </div>
-      <button id="export" class="row"><i data-lucide="download"></i>Export as PNG</button>
-      <button id="clear" class="row"><i data-lucide="trash-2"></i>Clear page</button>
-      <p id="status">Saved on this device</p>
-      <div id="release" hidden>
-        <span id="build" data-version="__NOTEBOOK_BUILD__"></span>
-        <button id="reload" type="button">Reload</button>
-      </div>
+    <section id="shapes" class="panel" aria-label="Insert shape" hidden>
+      <button data-shape="box" aria-label="Rectangle"><i data-lucide="square"></i></button>
+      <button data-shape="ellipse" aria-label="Ellipse"><i data-lucide="circle"></i></button>
+      <button data-shape="arrow" aria-label="Arrow"><i data-lucide="arrow-right"></i></button>
     </section>
-    <div id="zoom-hint" aria-hidden="true" hidden></div>
-    <div id="message" role="status" hidden></div>
-    <noscript>Enable JavaScript to write in this notebook.</noscript>
+    <p id="toast" role="status" hidden></p>
+    <div class="panel" id="error" role="alert" hidden>
+      <h2>Drawing paused</h2>
+      <p></p>
+      <button id="retry">Try again</button>
+    </div>
+    <noscript>Enable JavaScript to open the board.</noscript>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

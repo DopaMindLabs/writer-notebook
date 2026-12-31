@@ -1,7 +1,6 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 
-// Only the notebook belongs in the offline cache. Benchmarks load on request.
 const files = readdirSync('dist', { recursive: true, withFileTypes: true })
   .filter((file) => file.isFile())
   .map((file) => (file.parentPath + '/' + file.name).replaceAll('\\', '/').slice(4))

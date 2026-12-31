@@ -1,8 +1,8 @@
-import type { Point } from '../../src/ink.ts'
+import type { Point } from './ink.ts'
 
 // A parametric cubic smoothing spline. Measure distance in CSS pixels at
 // capture, so uneven sample spacing and later pinches don't change the fit.
-// Return [start, control, control, end, ...] in world coordinates for Konva.
+// Return [start, control, control, end, ...] in world coordinates.
 export function smoothCurve(points: Point[], zoom: number) {
   const end = points.length - 1
   if (end < 1) return end < 0 ? [] : [points[0].x, points[0].y]
@@ -115,37 +115,4 @@ export function smoothCurve(points: Point[], zoom: number) {
     y = v
   }
   return out
-}
-
-// The spatial index and eraser use line segments. Subdivide only for hit
-// testing, keeping the on-screen line as native cubic curves at every zoom.
-export function hitSamples(curve: number[]) {
-  if (!curve.length) return []
-  const samples = [{ x: curve[0], y: curve[1], p: 0.5 }]
-  for (let i = 0; i + 7 < curve.length; i += 6) {
-    const x = curve[i],
-      y = curve[i + 1],
-      a = curve[i + 2],
-      b = curve[i + 3]
-    const c = curve[i + 4],
-      d = curve[i + 5],
-      u = curve[i + 6],
-      v = curve[i + 7]
-    // Bound the deviation from a chord by max |B''| / (8 * steps²).
-    const second =
-      6 *
-      Math.max(Math.hypot(x - 2 * a + c, y - 2 * b + d), Math.hypot(a - 2 * c + u, b - 2 * d + v))
-    const steps = Math.ceil(Math.sqrt(second / 2)) // 0.25 world units, 2 px at 800%
-    for (let k = 1; k < steps; k++) {
-      const t = k / steps,
-        s = 1 - t
-      samples.push({
-        x: s ** 3 * x + 3 * s * s * t * a + 3 * s * t * t * c + t ** 3 * u,
-        y: s ** 3 * y + 3 * s * s * t * b + 3 * s * t * t * d + t ** 3 * v,
-        p: 0.5,
-      })
-    }
-    samples.push({ x: u, y: v, p: 0.5 })
-  }
-  return samples
 }

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { hitSamples, smoothCurve } from '../benchmark/konva-ink/curve.ts'
+import { smoothCurve } from '../src/spline.ts'
 
 test('the fit preserves dots, endpoints and deliberate corners', () => {
   const corner = [
@@ -9,10 +9,7 @@ test('the fit preserves dots, endpoints and deliberate corners', () => {
     { x: 6, y: 4 },
   ]
   assert.deepEqual(smoothCurve([corner[0]], 1), [2, 4])
-  assert.deepEqual(
-    hitSamples(smoothCurve(corner, 1)),
-    corner.map((p) => ({ ...p, p: 0.5 })),
-  )
+  assert.deepEqual(knots(smoothCurve(corner, 1)), corner)
   const rightAngle = [
     { x: 0, y: 0 },
     { x: 20, y: 0 },
@@ -27,6 +24,27 @@ test('the fit preserves dots, endpoints and deliberate corners', () => {
   assert.deepEqual(smoothCurve(hook, 1).slice(6, 8), [0, 5])
 })
 
+function knots(curve) {
+  return Array.from({ length: 1 + (curve.length - 2) / 6 }, (_, i) => ({
+    x: curve[6 * i],
+    y: curve[6 * i + 1],
+  }))
+}
+
+function* samples(curve) {
+  for (let k = 0; k < curve.length - 2; k += 6) {
+    for (let i = 0; i <= 12; i++) {
+      const t = i / 12,
+        s = 1 - t
+      const value = (j) =>
+        s ** 3 * curve[j] +
+        3 * s * s * t * curve[j + 2] +
+        3 * s * t * t * curve[j + 4] +
+        t ** 3 * curve[j + 6]
+      yield { x: value(k), y: value(k + 1) }
+    }
+  }
+}
 function arc(radius, count, quantise = false) {
   const points = []
   for (let i = 0; i <= count; i++) {
@@ -49,8 +67,7 @@ test('fitting reduces wobble in whole-pixel samples at three speeds', () => {
     const points = arc(radius, n, true)
     const raw = structuredClone(points)
     const curve = smoothCurve(points, 1)
-    const knots = points.map((_, i) => ({ x: curve[6 * i], y: curve[6 * i + 1] }))
-    assert.ok(error(knots) < error(points) * 0.5)
+    assert.ok(error(knots(curve)) < error(points) * 0.5)
     assert.deepEqual(points, raw)
     assert.deepEqual(curve.slice(0, 2), [-45, 0])
     assert.deepEqual(curve.slice(-2), [45, 0])
@@ -68,7 +85,7 @@ test('tiny loops survive sparse sampling and use the same fit at every writing s
         const screen = (actual[i] + (i % 2 === 0 ? 2048 : -1024)) * z
         assert.ok(Math.abs(screen - reference[i]) < 1e-8)
       }
-      for (const { x, y } of hitSamples(actual)) {
+      for (const { x, y } of samples(actual)) {
         assert.ok(Math.abs(Math.hypot(x + 2048, y - 1024) * z - 4) < 0.25)
       }
     }

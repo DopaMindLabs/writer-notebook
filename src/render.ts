@@ -1,7 +1,6 @@
 import type { BBox } from 'rbush'
 import {
   bounds,
-  clamp,
   SMOOTHING_WINDOW,
   type Camera,
   type Notebook,
@@ -16,59 +15,95 @@ type Ink = Pick<Stroke, 'points' | 'pen' | 'colour' | 'width'> & {
 }
 type Context = CanvasRenderingContext2D
 const TAU = Math.PI * 2
+// Limit each turn to about 26 degrees. The offset control point then stays
+// within 1.03 nib radii, inside the bounds used by the tile index.
+const MIN_ALIGNMENT = 0.9
 
 function midpoint(a: Sample, b: Sample) {
   return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, p: (a.p + b.p) / 2 }
 }
 
-// Join variable-width sections in a single fill so translucent ink never bands.
+// Keep both edges as quadratic curves. A path cached at the smallest zoom
+// can be displayed 64 times larger without magnifying straight line segments.
 function outline(ink: Ink, start = 1, end = ink.points.length): Path2D {
   const { points, width, pen } = ink
   const path = new Path2D()
-  let prev = start === 1 ? points[0] : midpoint(points[start - 1], points[start]),
-    radius = 0
-  function dab(x: number, y: number, p: number) {
-    const r = width * 0.5 * (pen === 'marker' ? 1 : 0.32 + 1.36 * p)
-    const dx = x - prev.x,
-      dy = y - prev.y,
-      length = Math.hypot(dx, dy)
-    if (radius && length > 0.0001) {
-      const nx = dy / length,
-        ny = -dx / length
-      path.moveTo(prev.x + nx * radius, prev.y + ny * radius)
-      path.lineTo(x + nx * r, y + ny * r)
-      path.lineTo(x - nx * r, y - ny * r)
-      path.lineTo(prev.x - nx * radius, prev.y - ny * radius)
-      path.closePath()
-    }
-    path.moveTo(x + r, y)
-    path.arc(x, y, r, 0, TAU)
+  const radius = (s: Sample) => width * 0.5 * (pen === 'marker' ? 1 : 0.32 + 1.36 * s.p)
+  function cap(s: Sample) {
+    const r = radius(s)
+    path.moveTo(s.x + r, s.y)
+    path.arc(s.x, s.y, r, 0, TAU)
     path.closePath()
-    radius = r
-    prev = { x, y, p }
   }
-  dab(prev.x, prev.y, prev.p)
-  for (let i = start; i < end; i++) {
-    const a = prev,
-      b = points[i],
-      c = i === points.length - 1 ? b : midpoint(b, points[i + 1])
-    // Subdivide bends more finely than straight runs, including small loops.
-    const bend = Math.hypot(a.x - 2 * b.x + c.x, a.y - 2 * b.y + c.y)
-    const steps = clamp(Math.ceil(Math.sqrt(bend / 0.4)), 1, 16)
-    for (let j = 1; j <= steps; j++) {
-      const t = j / steps,
-        u = 1 - t
-      dab(
-        u * u * a.x + 2 * t * u * b.x + t * t * c.x,
-        u * u * a.y + 2 * t * u * b.y + t * t * c.y,
-        u * u * a.p + 2 * t * u * b.p + t * t * c.p,
-      )
+
+  function section(a: Sample, b: Sample, c: Sample, depth = 0) {
+    const dx = b.x - a.x,
+      dy = b.y - a.y
+    const ex = c.x - b.x,
+      ey = c.y - b.y
+    const ab = Math.hypot(dx, dy),
+      bc = Math.hypot(ex, ey)
+    if (!ab && !bc) return cap(c)
+    // Endpoint tangents give the offset direction on each side. The last
+    // span ends at its control point, so it only has one nonzero tangent.
+    let nx = ab ? dy / ab : ey / bc,
+      ny = ab ? -dx / ab : -ex / bc
+    let mx = bc ? ey / bc : nx,
+      my = bc ? -ex / bc : ny
+    let dot = nx * mx + ny * my
+    if (dot < MIN_ALIGNMENT && depth < 6) {
+      // Split a tight bend exactly, including its pressure curve. Bound the
+      // recursion for a reversal where the tip comes to a complete stop.
+      const left = midpoint(a, b),
+        right = midpoint(b, c)
+      const mid = midpoint(left, right)
+      section(a, left, mid, depth + 1)
+      section(mid, right, c, depth + 1)
+      return
     }
+
+    const ra = radius(a),
+      rb = radius(b),
+      rc = radius(c)
+    // Avoid folding the inner edge over itself when the nib is wider than
+    // the turn. Use a common normal here and round the join with the cap.
+    const short = Math.min(ab, bc)
+    if (dot < MIN_ALIGNMENT || (short > 0 && rb * rb * (1 - dot) > short * short * (1 + dot))) {
+      const length = Math.hypot(c.x - a.x, c.y - a.y)
+      if (!length) return cap(c)
+      nx = mx = (c.y - a.y) / length
+      ny = my = (a.x - c.x) / length
+      dot = 1
+      cap(a)
+      cap(c)
+    } else {
+      // Neighbouring sections normally share an edge. Round only the
+      // endpoints and reversals where the tangent vanishes.
+      if (!ab) cap(a)
+      if (!bc) cap(c)
+    }
+    // Intersect the offset tangents at each control point. All pieces wind
+    // the same way and share one fill, even for translucent crossing strokes.
+    const k = rb / (1 + dot)
+    const ox = (nx + mx) * k,
+      oy = (ny + my) * k
+    path.moveTo(a.x + nx * ra, a.y + ny * ra)
+    path.quadraticCurveTo(b.x + ox, b.y + oy, c.x + mx * rc, c.y + my * rc)
+    path.lineTo(c.x - mx * rc, c.y - my * rc)
+    path.quadraticCurveTo(b.x - ox, b.y - oy, a.x - nx * ra, a.y - ny * ra)
+    path.closePath()
   }
-  if (end === points.length && ink.prediction) {
-    const { x, y, p } = ink.prediction
-    dab(x, y, p)
+
+  let prev = start === 1 ? points[0] : midpoint(points[start - 1], points[start])
+  cap(prev)
+  for (let i = start; i < end; i++) {
+    const b = points[i]
+    const next = i === points.length - 1 ? b : midpoint(b, points[i + 1])
+    section(prev, b, next)
+    prev = next
   }
+  if (end < points.length) cap(prev)
+  else if (ink.prediction) section(prev, ink.prediction, ink.prediction)
   return path
 }
 

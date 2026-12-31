@@ -35,6 +35,8 @@ npm run dev
 
 Vite serves the editor at `http://localhost:1420`. It uses TypeScript, Canvas 2D and an RBush index. Each stroke has one identity, even when it crosses multiple 512-pixel tiles. The renderer keeps up to 48 raster tiles.
 
+The renderer draws both edges of a stroke as quadratic Bézier curves. At tight bends it splits the curve and interpolates pressure along each section. Live ink, tiles and PNG export use the same outline. Existing notes use the new curves when reopened, with no change to the stored points.
+
 The transparent layer draws new samples during each pen event. It reuses finished sections and repaints just the area near the tip. The last three interior samples receive light position and pressure smoothing. Where available, the browser's first predicted pen sample can extend the preview by up to 6 screen pixels. Predictions never enter the saved stroke.
 
 The opaque pen paints finished sections directly onto the paper in batches of 24 samples. Large screens use a moving 512 × 512 pixel canvas for the tip. Wider movements fall back to the full overlay. Translucent ink and finger input stay on the overlay until release so overlapping highlighter strokes retain their opacity and a pinch can cancel a finger mark. Cached tiles apply new ink when next displayed. Erasing and undo invalidate affected tiles to restore the stacking order.
